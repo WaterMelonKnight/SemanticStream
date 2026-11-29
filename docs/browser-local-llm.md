@@ -164,3 +164,10 @@ The environment has DNS poisoning/filtering rather than an application/CORS/CSP 
 - Five calibrations: **NOT_TESTED**.
 - Agent text path, detector→local LLM path, interruption/unload lifecycle and cached reload with a real model: **NOT_TESTED**.
 - No model-quality claim is made.
+
+### Real-device checks (Redmi 22081212C)
+
+- Xiaomi browser (default): Agent page loaded on the Cloudflare branch preview; `Check device` returned **adapter: no / device: no**, so no recommendation or download was offered. This is reported as **UNSUPPORTED** for that browser, not as a model failure.
+- Chrome (`com.android.chrome`) was installed, but the Android app-launch permission dialog could not be accepted through DSH's system-page boundary. Chrome WebGPU and local model execution on the Redmi are **NOT_TESTED**.
+- Directly opening the official `mlc-chat-config.json` on the phone did not produce readable page content; no redirect or HTTP status could be observed. This is consistent with the same unreachable official network, but it is not counted as a successful fetch.
+- iPhone Safari: **NOT_TESTED** (no iPhone available).
