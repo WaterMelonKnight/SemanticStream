@@ -58,15 +58,17 @@ export async function readCompletion(
   let id: string | undefined;
   let finish: string | undefined;
   let usage: TokenUsage | undefined;
+  let finalUsage: TokenUsage | undefined;
   let sawUsage = false;
   for await (const data of events(stream)) {
     if (data === '[DONE]') {
       if (!finish || !id) throw new Error('Completion marker without final choice');
+      const receiptUsage = profile === 'glm' ? finalUsage : usage;
       return {
         status: finish === 'stop' ? 'completed' : 'failed',
         reason: finish === 'stop' ? undefined : 'Upstream finished without a complete answer',
-        tokens: usage ? usage.inputTokens + usage.outputTokens : null,
-        usage,
+        tokens: receiptUsage ? receiptUsage.inputTokens + receiptUsage.outputTokens : null,
+        usage: receiptUsage,
         providerRequestId: id,
       };
     }
@@ -76,10 +78,13 @@ export async function readCompletion(
     id = chunk.id;
     // GLM returns cumulative usage (not per-chunk increments); retain the latest value.
     const chunkUsage = tokenUsage(chunk.usage);
-    if (chunkUsage) usage = chunkUsage;
+    if (chunkUsage) {
+      usage = chunkUsage;
+      if (finish) finalUsage = chunkUsage;
+    }
     if (chunk.choices.length === 0) {
       if (profile === 'openai' && finish && !sawUsage) { sawUsage = true; continue; }
-      if (profile === 'glm' && usage) continue;
+      if (profile === 'glm' && (finalUsage || usage)) continue;
       throw new Error('Unexpected completion choice');
     }
     const choice = object(chunk.choices[0]);
@@ -90,7 +95,8 @@ export async function readCompletion(
     if (typeof content === 'string' && content) partial(content, id);
     if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
       finish = choice.finish_reason;
-      if (profile === 'deepseek' || profile === 'glm') usage = tokenUsage(chunk.usage) ?? usage;
+      if (profile === 'deepseek') usage = tokenUsage(chunk.usage) ?? usage;
+      if (profile === 'glm' && chunkUsage) finalUsage = chunkUsage;
     }
   }
   throw new Error('Upstream closed before completion marker');

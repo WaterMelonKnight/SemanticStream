@@ -58,3 +58,12 @@ it('requires the GLM DONE marker even after a finish chunk', async () => {
     + '"usage":{"prompt_tokens":5,"completion_tokens":4,"total_tokens":9}}\n\n';
   await expect(readCompletion(stream(data), 'glm', () => {})).rejects.toThrow('completion marker');
 });
+
+it('keeps GLM usage unknown when only pre-finish cumulative usage was observed', async () => {
+  const data = 'data: {"id":"glm-4","choices":[{"index":0,"delta":{"content":"ok"}}],'
+    + '"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n'
+    + 'data: {"id":"glm-4","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n'
+    + 'data: [DONE]\n\n';
+  const final = await readCompletion(stream(data), 'glm', () => {});
+  expect(final).toMatchObject({ status: 'completed', tokens: null, usage: undefined });
+});
