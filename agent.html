@@ -112,6 +112,12 @@
       <ul id="local-profile-summary" class="log"></ul>
       <div id="local-recommendation" hidden>
         <p id="local-recommendation-text" class="muted"></p>
+        <details><summary>Local static official files (optional)</summary>
+          <p class="muted">Serve the official MLC files yourself under the same origin, including /resolve/main/. No mirror or open proxy is used.</p>
+          <label>Model base URL<input id="local-static-base" placeholder="https://…/model/resolve/main/" /></label>
+          <label>Model library URL<input id="local-static-lib" placeholder="https://…/model.wasm" /></label>
+          <div class="actions"><button id="local-use-static" type="button">Use local source</button><button id="local-use-official" type="button">Use official source</button></div>
+        </details>
         <div class="actions">
           <label>Model<select id="local-model"></select></label>
           <button id="local-download" class="primary" type="button">Download &amp; load selected model</button>

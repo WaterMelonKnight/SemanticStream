@@ -508,7 +508,7 @@ function renderLocal(snapshot: LocalDeploymentSnapshot): void {
       + (entry.risks.length ? '\nRisks: ' + entry.risks.join('; ') : '')
       + (selection.blocked.length ? '\nBlocked: ' + selection.blocked.map((item) => item.entry.modelId).join(', ') : '')
     : 'No compatible model. ' + selection.blocked.map((item) => item.reasons.join('; ')).join(' | ');
-  const busy = snapshot.state === 'DOWNLOADING' || snapshot.state === 'INITIALIZING' || snapshot.state === 'CALIBRATING';
+  const busy = snapshot.state === 'PROBING' || snapshot.state === 'DOWNLOADING' || snapshot.state === 'INITIALIZING' || snapshot.state === 'CALIBRATING';
   el<HTMLButtonElement>('local-download').disabled = busy || snapshot.state === 'READY' || !entry;
   el<HTMLButtonElement>('local-download').textContent = snapshot.state === 'FAILED'
     ? 'Retry download & load selected model' : 'Download & load selected model';
@@ -599,6 +599,11 @@ el('local-clear').onclick = () => { localApplied = false; void localModels.clear
   el('local-error').textContent = ok ? 'WebLLM model caches cleared.' : 'WebLLM caches could not be fully cleared.';
 }); };
 el('local-mock').onclick = () => { localApplied = false; disconnect(); };
+el('local-use-static').onclick = () => { try {
+  localModels.useLocalStaticSource(el<HTMLInputElement>('local-static-base').value, el<HTMLInputElement>('local-static-lib').value);
+  el('local-error').textContent = 'Using same-origin local static official files; explicit confirmation still required.';
+} catch (error) { el('local-error').textContent = error instanceof Error ? error.message : 'Invalid local static source'; } };
+el('local-use-official').onclick = () => { localModels.useOfficialSource(); el('local-error').textContent = 'Using official locked WebLLM sources.'; };
 el('local-model').onchange = () => renderLocal(localModels.snapshot);
 
 configureTask();

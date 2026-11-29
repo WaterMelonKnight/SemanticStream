@@ -1,5 +1,5 @@
 import { LOCAL_MODELS } from './registry';
-import { officialSource, probeModelArtifacts, type ArtifactProbeReport, type ArtifactSource, type FetchLike } from './artifacts';
+import { localStaticSource, officialSource, probeModelArtifacts, type ArtifactProbeReport, type ArtifactSource, type FetchLike } from './artifacts';
 import { profileBrowser } from './profiler';
 import { selectModels } from './selector';
 import type {
@@ -78,6 +78,7 @@ export class LocalLlmManager {
   private stallTimer: ReturnType<typeof setInterval> | null = null;
   private cacheCheckTimer: ReturnType<typeof setTimeout> | null = null;
   private source: ArtifactSource | null = null;
+  private sourceOverride: ArtifactSource | null = null;
   private cspViolation = false;
   private readonly cspHandler = () => { this.cspViolation = true; };
   private cacheClearResolver: (() => void) | null = null;
@@ -149,7 +150,7 @@ export class LocalLlmManager {
     if (this.worker) await this.unload(false);
     if (this.state === 'CANCELLED') throw new Error('Local model loading was cancelled.');
     this.model = requested.entry;
-    this.source = this.artifactSource ? this.artifactSource(requested.entry) : officialSource(requested.entry);
+    this.source = this.sourceOverride ?? (this.artifactSource ? this.artifactSource(requested.entry) : officialSource(requested.entry));
     this.progress = { fraction: 0, text: 'Checking device cache and official model artifacts…', downloadedBytes: null };
     this.error = null;
     this.failureCode = null;
@@ -266,6 +267,19 @@ export class LocalLlmManager {
     this.rejectCalibration(new Error(this.error));
     this.setState('FAILED', this.error);
   }
+
+  /** Explicit operator-hosted official files; same-origin only, never an open proxy. */
+  useLocalStaticSource(baseUrl: string, modelLibUrl: string): void {
+    if (!baseUrl.trim() || !modelLibUrl.trim()) throw new Error('Both local static URLs are required');
+    const base = new URL(baseUrl, location.href);
+    const lib = new URL(modelLibUrl, location.href);
+    if (base.origin !== location.origin || lib.origin !== location.origin) {
+      throw new Error('Local static model files must be same-origin');
+    }
+    this.sourceOverride = localStaticSource(base.href, lib.href);
+  }
+
+  useOfficialSource(): void { this.sourceOverride = null; }
 
   cancel(): void {
     if (this.state === 'IDLE' || this.state === 'READY' || this.state === 'FAILED' || this.state === 'CANCELLED') return;

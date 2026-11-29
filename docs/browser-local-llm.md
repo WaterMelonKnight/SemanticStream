@@ -119,7 +119,7 @@ The worker now passes an explicit `AppConfig` to `CreateMLCEngine`:
 - `ModelRecord.model_lib` is replaced with the explicit locked Wasm library URL;
 - the same `AppConfig` is used for `hasModelInCache` and `deleteModelAllInfoInCache`.
 
-This prevents a recommended model from silently loading a different built-in library and gives the UI/worker one source of truth. The official mode uses the registry's `sourceUrl` / `modelLibUrl`. A `localStaticSource(base, lib)` API is available for operator-hosted official files; it requires the files under a `.../resolve/main/` path and is not an open URL proxy or mirror.
+This prevents a recommended model from silently loading a different built-in library and gives the UI/worker one source of truth. The official mode uses the registry's `sourceUrl` / `modelLibUrl`. A `localStaticSource(base, lib)` API is available for operator-hosted official files; it requires the files under a `.../resolve/main/` path and is not an open URL proxy or mirror. The optional UI accepts only same-origin URLs. The locked WebLLM registry does not publish per-file cryptographic hashes, so this implementation does not fabricate an SRI/hash claim; it checks pinned model IDs/version, exact download byte counts, HTTPS official origins, and WebLLM's own cache behavior. An operator using local static files must verify their provenance and hashes out of band.
 
 ### Small probes before download
 
