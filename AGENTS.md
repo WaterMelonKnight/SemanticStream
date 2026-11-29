@@ -21,6 +21,10 @@ SemanticStream is adaptive context streaming infrastructure for real-time AI age
 - `src/agent/session.ts` owns the integrated Agent scope, including the borrowed frame boundary, task revisions, shared visual retrieval and semantic-to-inference mapping. `agent.html` renders that scope.
 - Keep core, policy, timeline, rate, and benchmark tests runnable in Node.js. Keep Canvas, video, DOM, and animation scheduling in the browser layer.
 
+## Phase 4I-R guardrails
+
+Use the existing Node gateway, browser adapter, scheduler and ledger for GLM. `SS_PROVIDER_PROFILE=glm` defaults to `glm-4.7-flash` at the official BigModel endpoint. Never request, print, upload or commit `SS_PROVIDER_KEY`; the user configures it only in the local process environment. The first real run is capped at eight total upstream calls, one slot, 2048 input-token reserve, 128 output tokens, a 0.1 USD ledger budget and no automatic retries or model switching. Preserve strict finish + `[DONE]` handling; GLM `usage` is cumulative and must not be summed. Keep the gateway loopback-only. Do not treat a successful request as answer-quality acceptance.
+
 ## Working agreements
 
 - Use monotonic milliseconds within a session. Evaluate each frame using the current frame and previously accepted state. Never feed video media time to sampler ordering; reset the session on seek/load/restart.

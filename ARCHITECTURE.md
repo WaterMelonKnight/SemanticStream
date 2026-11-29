@@ -306,3 +306,11 @@ The gateway's static allowlist explicitly serves `perception.html` and only the 
 ## Phase 4I · Integrated Agent
 
 `AgentSession` owns one source and one Phase 3R sampling/retrieval scope. Detector work follows adaptive acceptance. The tracker publishes causal events and exact evidence references to the task policy. The inference scheduler consumes bounded text snapshots and emits trace records directly to the telemetry sink. Gateway cost and concurrent holds remain server-authoritative. [Integrated runtime architecture](docs/integrated-agent-runtime.md)
+
+## Phase 4I-R · GLM remote inference
+
+- Reuses the existing Node gateway, browser `GatewayStreamingProvider`, `InferenceScheduler` and `GatewayLedger`; no second gateway or cost store.
+- Adds `SS_PROVIDER_PROFILE=glm` for `glm-4.7-flash`: Bearer auth, `max_tokens`, thinking disabled, `stream_options.chunk_include_usage`, reasoning separation, cumulative usage parsing, strict finish + `[DONE]` terminal handling.
+- First-run guardrails are configuration-enforced: max 8 upstream requests, one slot, 2048 input reserve, 128 output tokens, 0.1 USD ledger budget, no retries and no model switching.
+- Provider key and gateway token remain local process secrets; gateway stays loopback-only. Real calls require explicit user authorization.
+

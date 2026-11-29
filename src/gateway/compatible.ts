@@ -2,7 +2,7 @@ import { validTokenCount } from '../inference/types';
 import type { ChatMessage, ProviderTerminal, TokenUsage } from '../inference/types';
 import { readLines } from '../inference/wire';
 
-export type ProviderProfile = 'deepseek' | 'openai';
+export type ProviderProfile = 'deepseek' | 'openai' | 'glm';
 
 function object(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
@@ -44,10 +44,11 @@ export function compatibleRequest(
         + 'Camera, video and pixels are unavailable to you. Track expiry does not establish removal. State uncertainty and avoid claiming external actions.',
     }, ...messages],
     stream: true,
-    stream_options: { include_usage: true },
-    ...(profile === 'deepseek'
-      ? { max_tokens: outputLimit, thinking: { type: 'disabled' } }
-      : { max_completion_tokens: outputLimit }),
+    ...(profile === 'glm'
+      ? { max_tokens: outputLimit, thinking: { type: 'disabled' }, stream_options: { chunk_include_usage: true } }
+      : profile === 'deepseek'
+        ? { stream_options: { include_usage: true }, max_tokens: outputLimit, thinking: { type: 'disabled' } }
+        : { stream_options: { include_usage: true }, max_completion_tokens: outputLimit }),
   };
 }
 
@@ -73,10 +74,13 @@ export async function readCompletion(
     if (!chunk || chunk.error || typeof chunk.id !== 'string' || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(chunk.id)
       || (id && chunk.id !== id) || !Array.isArray(chunk.choices)) throw new Error('Invalid completion chunk');
     id = chunk.id;
-    if (profile === 'openai' && chunk.choices.length === 0 && finish && !sawUsage) {
-      sawUsage = true;
-      usage = tokenUsage(chunk.usage);
-      continue;
+    // GLM returns cumulative usage (not per-chunk increments); retain the latest value.
+    const chunkUsage = tokenUsage(chunk.usage);
+    if (chunkUsage) usage = chunkUsage;
+    if (chunk.choices.length === 0) {
+      if (profile === 'openai' && finish && !sawUsage) { sawUsage = true; continue; }
+      if (profile === 'glm' && usage) continue;
+      throw new Error('Unexpected completion choice');
     }
     const choice = object(chunk.choices[0]);
     if (finish || chunk.choices.length !== 1 || !choice || choice.index !== 0) throw new Error('Unexpected completion choice');
@@ -86,7 +90,7 @@ export async function readCompletion(
     if (typeof content === 'string' && content) partial(content, id);
     if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
       finish = choice.finish_reason;
-      if (profile === 'deepseek') usage = tokenUsage(chunk.usage);
+      if (profile === 'deepseek' || profile === 'glm') usage = tokenUsage(chunk.usage) ?? usage;
     }
   }
   throw new Error('Upstream closed before completion marker');

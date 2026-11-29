@@ -35,8 +35,11 @@ export function readConfig(env: NodeJS.ProcessEnv): GatewayConfig {
   };
   if (env.SS_ENABLE_REAL !== 'YES') throw new Error('Real gateway requires SS_ENABLE_REAL=YES');
   const profile = env.SS_PROVIDER_PROFILE ?? 'deepseek';
-  if (profile !== 'deepseek' && profile !== 'openai') throw new Error('Unsupported SS_PROVIDER_PROFILE');
-  const url = new URL(env.SS_PROVIDER_URL ?? 'https://api.deepseek.com/chat/completions');
+  if (profile !== 'deepseek' && profile !== 'openai' && profile !== 'glm') throw new Error('Unsupported SS_PROVIDER_PROFILE');
+  const defaultUrl = profile === 'glm'
+    ? 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+    : 'https://api.deepseek.com/chat/completions';
+  const url = new URL(env.SS_PROVIDER_URL ?? defaultUrl);
   if (url.username || url.password || url.search || url.hash || (url.protocol !== 'https:'
     && (url.protocol !== 'http:' || url.hostname !== '127.0.0.1'))) throw new Error('Invalid SS_PROVIDER_URL');
   if (profile === 'openai' && !env.SS_PROVIDER_URL) throw new Error('OpenAI profile requires SS_PROVIDER_URL');

@@ -26,10 +26,20 @@ export function fixtureCompletion(res: ServerResponse, profile: GatewayConfig['p
   const emit = (choices: unknown[], usage?: unknown) => {
     res.write('data: ' + JSON.stringify({ id: 'completion-fixture', choices, usage }) + '\r\n\r\n');
   };
-  const start = setTimeout(() => emit([{ index: 0, delta: { content: 'Ready 🍉' }, finish_reason: null }]), 20);
+  const start = setTimeout(() => {
+    if (profile === 'glm') {
+      // GLM reasoning_content is separate from visible content and usage is cumulative.
+      emit([{ index: 0, delta: { reasoning_content: 'private reasoning' }, finish_reason: null }],
+        { prompt_tokens: 31, completion_tokens: 1, total_tokens: 32 });
+      emit([{ index: 0, delta: { content: 'Ready 🍉' }, finish_reason: null }],
+        { prompt_tokens: 31, completion_tokens: 2, total_tokens: 33 });
+    } else {
+      emit([{ index: 0, delta: { content: 'Ready 🍉' }, finish_reason: null }]);
+    }
+  }, 20);
   const finish = setTimeout(() => {
     const usage = { prompt_tokens: 31, completion_tokens: 4, total_tokens: 35 };
-    emit([{ index: 0, delta: {}, finish_reason: 'stop' }], profile === 'deepseek' ? usage : undefined);
+    emit([{ index: 0, delta: {}, finish_reason: 'stop' }], profile === 'deepseek' || profile === 'glm' ? usage : undefined);
     if (profile === 'openai') emit([], usage);
     res.end('data: [DONE]\r\n\r\n');
   }, delayMs);
