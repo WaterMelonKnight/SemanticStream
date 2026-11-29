@@ -12,6 +12,7 @@ No real GLM request has been made in this checkout. The provider key was absent 
 | Public model status | Official free-model page/announcement says free; current account eligibility and billing are **not verified** |
 | Gateway profile | `glm` |
 | Real requests used | **0 / 8** |
+| Endpoint reachability probe | `POST https://open.bigmodel.cn/api/paas/v4/chat/completions` with no Authorization returned HTTP 401 / code 1001; network reachable, no model call |
 | Prompt input reserve | 2048 tokens/request |
 | Output limit | 128 tokens/request |
 | Gateway concurrency | 1 |
