@@ -68,6 +68,14 @@ describe('ModelSelector', () => {
     expect(selectModels(unknown, LOCAL_MODELS, { preference: 'light', task: 'general' }).recommendation?.entry.tier).toBe('0.5b');
   });
 
+  it('accepts the WebGPU 128 MiB storage-buffer fallback for the 0.5B model', () => {
+    const lowStorage = profile({ webgpu: { ...profile().webgpu, features: [],
+      limits: { maxBufferSize: 268_435_456, maxStorageBufferBindingSize: 134_217_728 } } });
+    const selected = selectModels(lowStorage, LOCAL_MODELS, { preference: 'light', task: 'general' });
+    expect(selected.recommendation?.entry.modelId).toContain('0.5B');
+    expect(selected.recommendation?.entry.quantization).toContain('f32');
+  });
+
   it('honors manual overrides only when hard constraints pass, and blocks insufficient storage', () => {
     const selected = selectModels(profile(), LOCAL_MODELS, { preference: 'light', task: 'general', requestedModelId: LOCAL_MODELS[1].modelId });
     expect(selected.recommendation?.entry.modelId).toBe(LOCAL_MODELS[1].modelId);

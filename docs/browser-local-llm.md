@@ -20,6 +20,10 @@ The first registry tier uses Qwen2.5 Instruct models, which support Chinese and 
 - The q4f32 entries are fallback candidates for devices without `shader-f16`; they are not claimed to be as fast or as small.
 - The model weights are **not committed or mirrored** in this repository. The runtime fetches the official WebLLM model libraries and Hugging Face model repositories after consent.
 
+### Device buffer minimums
+
+The 0.5B registry entries use WebLLM's documented low-resource fallback minimums (256 MiB `maxBufferSize`, 128 MiB `maxStorageBufferBindingSize`) rather than the published VRAM estimate as a hard display limit. This lets a browser such as Chrome on the Redmi 22081212C (1 GiB buffer, 128 MiB storage-buffer limit) attempt the q4f32 0.5B model. The VRAM field remains a WebLLM estimate, not a free-memory claim. A device that passes these limits can still fail during GPU initialization or calibration; those are reported separately.
+
 ### Candidate vs actually run
 
 The model entries are **implemented and unit-tested candidates**. A desktop Chromium run with SwiftShader exposed a real WebGPU adapter/device, but no `shader-f16`; the selector correctly chose the 0.5B q4f32 fallback. Its model download from `huggingface.co` **timed out** in this network, so no model was initialized and no calibration or inference was run. Desktop/phone model inference and model-quality calibration are therefore **NOT_TESTED / FAILED at network fetch**, not "verified". The registry is not evidence that a particular phone can run the model; only the device profile and a real load can establish that.
