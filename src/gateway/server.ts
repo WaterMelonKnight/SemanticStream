@@ -21,6 +21,10 @@ const BASE_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; media-
 const PERCEPTION_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; media-src 'self' blob:; "
   + "img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://storage.googleapis.com; "
   + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'";
+const AGENT_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; media-src 'self' blob:; "
+  + "img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://storage.googleapis.com "
+  + "https://huggingface.co https://*.huggingface.co https://raw.githubusercontent.com; "
+  + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'";
 
 export function staticFileAllowed(fileName: string): boolean {
   return STATIC_FILES.test(fileName) && !fileName.endsWith('/..');
@@ -31,7 +35,9 @@ export function mediaTypeFor(fileName: string): string | undefined {
 }
 
 export function contentSecurityPolicyFor(fileName: string): string {
-  return (fileName === 'perception.html' || fileName === 'agent.html') ? PERCEPTION_CSP : BASE_CSP;
+  if (fileName === 'agent.html') return AGENT_CSP;
+  if (fileName === 'perception.html') return PERCEPTION_CSP;
+  return BASE_CSP;
 }
 
 function json(res: ServerResponse, status: number, value: unknown): void {

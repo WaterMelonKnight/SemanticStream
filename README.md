@@ -2,7 +2,7 @@
 
 **Less data. More understanding.**
 
-SemanticStream is adaptive context streaming infrastructure for real-time AI agents. It selects context from a continuous stream under constrained bandwidth and compute. Phase 0 built a procedural visual loop. Phase 1A added local video. Phase 1B added deterministic budget-aware event evaluation. Phase 2 added a bounded history buffer and active retrieval. Phase 3A adds a task-aware, pluggable decision boundary. Phase 3R hardens session lifetimes, resource admission and replay while keeping the browser demo local. Phase 4P.1 adds an opt-in lightweight visual-perception experiment. Phase 4O adds a bounded runtime observability protocol and a gateway cost dashboard. Phase 4P.2 adds deterministic object tracking, a bounded object state index and semantic perception events. See the [Phase 3R audit](docs/architecture-audit-phase3r.md) and [runtime architecture](docs/runtime-architecture-v2.md).
+SemanticStream is adaptive context streaming infrastructure for real-time AI agents. It selects context from a continuous stream under constrained bandwidth and compute. Phase 0 built a procedural visual loop. Phase 1A added local video. Phase 1B added deterministic budget-aware event evaluation. Phase 2 added a bounded history buffer and active retrieval. Phase 3A adds a task-aware, pluggable decision boundary. Phase 3R hardens session lifetimes, resource admission and replay while keeping the browser demo local. Phase 4P.1 adds an opt-in lightweight visual-perception experiment. Phase 4O adds a bounded runtime observability protocol and a gateway cost dashboard. Phase 4P.2 adds deterministic object tracking, a bounded object state index and semantic perception events. Phase 4I-L adds an opt-in browser-local WebLLM adapter with device profiling, model selection, deployment, calibration and AgentProvider integration. See the [Phase 3R audit](docs/architecture-audit-phase3r.md) and [runtime architecture](docs/runtime-architecture-v2.md).
 
 The static demo runs locally in the browser and the benchmarks run in Node.js. Selected videos are read through local Object URLs. Phase 4A+1 adds an opt-in, text-only streaming gateway. Media stays local in both modes.
 
@@ -67,6 +67,12 @@ The Perception Lab now has an opt-in **Track objects & semantic events** mode. I
 Only valid detection batches can age or expire tracks. Skipped/failed detection batches cannot make an object disappear. The state index and event log are bounded and session-scoped, evict expired-first and remove evicted histories; expired objects are not re-ingested. Event timestamps use detection completion while capture time is retained separately; session changes require explicit reset; evidence distinguishes unavailable, expired and wrong-session. No image cache is shared between Perception Lab and Runtime Lab, so evidence is unavailable unless a future resolver is attached.
 
 Run the deterministic synthetic benchmark with `npm run benchmark:tracking`. See [object tracking and semantic events](docs/object-tracking-events.md) for the state machine, event rules, Phase 4I contracts and limitations.
+
+## Browser local LLM (Phase 4I-L)
+
+The Integrated Agent has an opt-in **Browser local LLM** panel. It profiles actual WebGPU adapter/device capability and limits, recommends a verified Qwen2.5 0.5B/1.5B MLC model, requires explicit confirmation before download, runs initialization progress/cancel/unload/cache controls, calibrates the model with bounded Chinese/English/structured-event tasks, and only then can bind it as the Agent's text provider. The main agent bundle does not load WebLLM; the worker is lazy. No model weights are committed. Real WebGPU execution requires a capable desktop/browser and remains NOT_TESTED in the current verification environment. See [browser local LLM](docs/browser-local-llm.md).
+
+Cloud browser-local mode has **no cloud API fee**, but network, storage and power costs are not zero.
 
 ## Runtime observability and cost dashboard (Phase 4O)
 

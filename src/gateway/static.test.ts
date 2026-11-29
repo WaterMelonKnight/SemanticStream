@@ -37,7 +37,11 @@ describe('gateway static security policy', () => {
     expect(perception).toContain("worker-src 'self' blob:");
     expect(perception).toContain('https://storage.googleapis.com');
     expect(perception).toContain("frame-ancestors 'none'");
-    expect(contentSecurityPolicyFor('agent.html')).toBe(perception);
+    const agent = contentSecurityPolicyFor('agent.html');
+    expect(agent).toContain("worker-src 'self' blob:");
+    expect(agent).toContain('https://huggingface.co');
+    expect(agent).toContain('https://raw.githubusercontent.com');
+    expect(perception).not.toContain('https://huggingface.co');
   });
 });
 

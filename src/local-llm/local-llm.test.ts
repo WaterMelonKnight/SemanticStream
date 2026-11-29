@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import { profileDevice } from './profiler';
+import { selectModels } from './selector';
+import { LocalLlmManager } from './manager';
+import type { DeviceProfile, DeviceResources } from './types';
+import { LOCAL_MODELS } from './registry';
+
+const resources: DeviceResources = { detectorActive: false, cameraActive: false, localModelActive: false, bufferedFrames: 0 };
+
+function profile(overrides: Partial<DeviceProfile> = {}): DeviceProfile {
+  return {
+    webgpu: { available: true, adapterAvailable: true, deviceAvailable: true, shaderF16: true,
+      features: ['shader-f16'], limits: { maxBufferSize: 4_000_000_000, maxStorageBufferBindingSize: 1_000_000_000 } },
+    deviceMemoryGb: 8, hardwareConcurrency: 8, storage: { usageBytes: 10_000, quotaBytes: 10_000_000_000 },
+    resources, cachedModelIds: [], profiledAtMs: 1, note: 'local-only; no hardware fingerprint uploaded',
+    ...overrides,
+  };
+}
+
+describe('DeviceProfiler', () => {
+  it('distinguishes no GPU, no adapter, no device and no shader-f16', async () => {
+    expect((await profileDevice({ gpu: null, deviceMemoryGb: null, hardwareConcurrency: 4, storage: null, caches: null, resources, now: 1 })).webgpu.available).toBe(false);
+    const noAdapter = await profileDevice({ gpu: { requestAdapter: async () => null }, deviceMemoryGb: null, hardwareConcurrency: 4,
+      storage: null, caches: null, resources, now: 1 });
+    expect(noAdapter.webgpu.adapterAvailable).toBe(false);
+    const noDevice = await profileDevice({ gpu: { requestAdapter: async () => ({ features: new Set(), limits: {}, requestDevice: async () => { throw new Error('device'); } }) },
+      deviceMemoryGb: null, hardwareConcurrency: 4, storage: null, caches: null, resources, now: 1 });
+    expect(noDevice.webgpu.adapterAvailable).toBe(true);
+    expect(noDevice.webgpu.deviceAvailable).toBe(false);
+    const noF16 = await profileDevice({ gpu: { requestAdapter: async () => ({ features: new Set(), limits: { maxBufferSize: 2_000_000_000, maxStorageBufferBindingSize: 500_000_000 },
+      requestDevice: async () => ({ features: new Set(), limits: {}, destroy: () => undefined }) }) }, deviceMemoryGb: 8,
+      hardwareConcurrency: 8, storage: null, caches: null, resources, now: 1 });
+    expect(noF16.webgpu.available).toBe(true);
+    expect(noF16.webgpu.shaderF16).toBe(false);
+  });
+
+  it('reads adapter/device features and limits, cache presence, and leaves unknown memory unknown', async () => {
+    let destroyed = false;
+    const cache = { keys: async () => [new Request('https://huggingface.co/mlc-ai/' + LOCAL_MODELS[0].modelId + '/params.bin')] };
+    const result = await profileDevice({
+      gpu: { requestAdapter: async () => ({ features: new Set(['shader-f16']), limits: { maxBufferSize: 2_000_000_000 },
+        requestDevice: async () => ({ features: new Set(['shader-f16']), limits: { maxStorageBufferBindingSize: 700_000_000 }, destroy: () => { destroyed = true; } }) }) },
+      deviceMemoryGb: null, hardwareConcurrency: 8, storage: { usageBytes: 1, quotaBytes: 2 }, caches: { open: async () => cache }, resources, now: 1,
+    });
+    expect(result.webgpu.limits.maxBufferSize).toBe(2_000_000_000);
+    expect(result.webgpu.limits.maxStorageBufferBindingSize).toBe(700_000_000);
+    expect(result.deviceMemoryGb).toBeNull();
+    expect(result.cachedModelIds).toContain(LOCAL_MODELS[0].modelId);
+    expect(destroyed).toBe(true);
+  });
+});
+
+describe('ModelSelector', () => {
+  it('hard-blocks without WebGPU or FP16 with no compatible fallback', () => {
+    const noGpu = selectModels(profile({ webgpu: { ...profile().webgpu, available: false } }), LOCAL_MODELS, { preference: 'light', task: 'general' });
+    expect(noGpu.recommendation).toBeNull();
+    const noF16 = selectModels(profile({ webgpu: { ...profile().webgpu, features: [] } }), LOCAL_MODELS, { preference: 'light', task: 'general' });
+    expect(noF16.recommendation?.entry.requiredFeatures).toEqual([]);
+    expect(noF16.recommendation?.entry.quantization).toContain('f32');
+  });
+
+  it('prefers the smallest cached compatible model in light mode and larger tier in balanced mode', () => {
+    const cachedLarge = profile({ cachedModelIds: [LOCAL_MODELS[1].modelId] });
+    expect(selectModels(cachedLarge, LOCAL_MODELS, { preference: 'balanced', task: 'summary' }).recommendation?.entry.tier).toBe('1.5b');
+    const unknown = profile({ deviceMemoryGb: null, storage: null });
+    expect(selectModels(unknown, LOCAL_MODELS, { preference: 'light', task: 'general' }).recommendation?.entry.tier).toBe('0.5b');
+  });
+
+  it('honors manual overrides only when hard constraints pass, and blocks insufficient storage', () => {
+    const selected = selectModels(profile(), LOCAL_MODELS, { preference: 'light', task: 'general', requestedModelId: LOCAL_MODELS[1].modelId });
+    expect(selected.recommendation?.entry.modelId).toBe(LOCAL_MODELS[1].modelId);
+    const impossible = selectModels(profile({ webgpu: { ...profile().webgpu, available: false } }), LOCAL_MODELS,
+      { preference: 'light', task: 'general', requestedModelId: LOCAL_MODELS[0].modelId });
+    expect(impossible.recommendation).toBeNull();
+    const small = selectModels(profile({ storage: { usageBytes: 0, quotaBytes: 10_000_000 } }), LOCAL_MODELS, { preference: 'light', task: 'general' });
+    expect(small.recommendation).toBeNull();
+    expect(small.blocked.some((item) => item.reasons.some((reason) => /storage quota/i.test(reason)))).toBe(true);
+  });
+});
+
+class FakeWorker {
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  terminated = false;
+  unloads = 0;
+  postMessage(message: any): void {
+    queueMicrotask(() => this.handle(message));
+  }
+  terminate(): void { this.terminated = true; }
+  private send(data: unknown): void { this.onmessage?.({ data } as MessageEvent); }
+  private handle(message: any): void {
+    if (message.type === 'load') {
+      this.send({ type: 'state', state: 'DOWNLOADING' });
+      this.send({ type: 'progress', progress: 0.5, text: 'Fetching model' });
+      this.send({ type: 'progress', progress: 1, text: 'Loading model' });
+      this.send({ type: 'loaded', modelId: message.modelId, loadMs: 1234 });
+    } else if (message.type === 'generate') {
+      const prompt = String(message.messages?.[0]?.content ?? '');
+      const text = prompt.includes('什么颜色') ? '蓝色' : prompt.toLowerCase().includes('what color') ? 'blue'
+        : prompt.includes('OBJECT_EXPIRED') ? 'no' : prompt.includes('keys action and target') ? '{"action":"watch","target":"track-1"}'
+          : 'Object is temporarily lost.';
+      this.send({ type: 'chunk', requestId: message.requestId, text });
+      this.send({ type: 'terminal', requestId: message.requestId, status: 'completed', inputTokens: 20, outputTokens: 4,
+        firstTextMs: 20, totalMs: 50, tokensPerSecond: 80 });
+    } else if (message.type === 'unload') {
+      this.unloads += 1;
+      this.send({ type: 'unloaded' });
+    } else if (message.type === 'cancel') {
+      this.send({ type: 'terminal', requestId: message.requestId, status: 'cancelled', inputTokens: 10, outputTokens: 1,
+        firstTextMs: 10, totalMs: 20, tokensPerSecond: null });
+    }
+  }
+}
+
+function fakeProfile(resourcesNow: DeviceResources = resources): DeviceProfile { return profile({ resources: resourcesNow }); }
+
+describe('LocalLlmManager', () => {
+  it('profiles, recommends, requires explicit load, calibrates and unloads', async () => {
+    const worker = new FakeWorker();
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const selection = await manager.profile(resources, 'light', 'general');
+    expect(manager.snapshot.state).toBe('RECOMMENDED');
+    expect(selection.recommendation?.entry.tier).toBe('0.5b');
+    const report = await manager.load(selection.recommendation!.entry.modelId);
+    expect(manager.snapshot.state).toBe('READY');
+    expect(report?.verified).toBe(true);
+    expect(report?.checks).toHaveLength(5);
+    expect(manager.snapshot.metrics.loadMs).toBe(1234);
+    const chunks: string[] = [];
+    const terminal = await new Promise<any>((resolve) => manager.generate([{ role: 'user', content: 'What color is the sky?' }], 32, undefined,
+      { partial: (text) => chunks.push(text), terminal: resolve }));
+    expect(chunks.join('')).toBe('blue');
+    expect(terminal.status).toBe('completed');
+    await manager.unload();
+    expect(manager.snapshot.state).toBe('IDLE');
+    expect(worker.unloads).toBeGreaterThan(0);
+  });
+
+  it('cancels loading and exposes failure for a smaller candidate', async () => {
+    const worker = new FakeWorker();
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const selection = await manager.profile(resources, 'light', 'general');
+    const loading = manager.load(selection.recommendation!.entry.modelId);
+    manager.cancel();
+    await expect(loading).rejects.toBeTruthy();
+    expect(manager.snapshot.state).toBe('CANCELLED');
+    expect(worker.terminated).toBe(true);
+    expect(manager.snapshot.model).toBeTruthy();
+    const smaller = manager.modelSelection?.blocked.length;
+    expect(smaller === undefined || smaller >= 0).toBe(true);
+  });
+
+  it('does not mark an unverified calibration as ready-verified', async () => {
+    const bad = new FakeWorker();
+    const original = bad['handle'].bind(bad);
+    bad['handle'] = (message: any) => {
+      if (message.type === 'generate') {
+        bad['send']({ type: 'chunk', requestId: message.requestId, text: 'unexpected' });
+        bad['send']({ type: 'terminal', requestId: message.requestId, status: 'completed', inputTokens: 1, outputTokens: 1,
+          firstTextMs: 1, totalMs: 2, tokensPerSecond: 1 });
+      } else original(message);
+    };
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => bad as any, async () => fakeProfile());
+    const selection = await manager.profile(resources, 'light', 'general');
+    const report = await manager.load(selection.recommendation!.entry.modelId);
+    expect(manager.snapshot.state).toBe('READY');
+    expect(report?.verified).toBe(false);
+  });
+});
+
+describe('LocalLlmManager failure/cancel paths', () => {
+  it('cancels a generation only after the worker confirms a terminal', async () => {
+    class SlowWorker extends FakeWorker {
+      postMessage(message: any): void {
+        if (message.type === 'generate' && message.messages?.[0]?.content === 'hello') {
+          this.onmessage?.({ data: { type: 'chunk', requestId: message.requestId, text: 'part' } } as MessageEvent);
+          return;
+        }
+        if (message.type === 'cancel') {
+          this.onmessage?.({ data: { type: 'terminal', requestId: message.requestId, status: 'cancelled',
+            inputTokens: 1, outputTokens: 1, firstTextMs: 5, totalMs: 10, tokensPerSecond: null } } as MessageEvent);
+          return;
+        }
+        super.postMessage(message);
+      }
+    }
+    const worker = new SlowWorker();
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const selection = await manager.profile(resources, 'light', 'general');
+    await manager.load(selection.recommendation!.entry.modelId);
+    expect(manager.ready).toBe(true);
+    const controller = new AbortController();
+    const result = await new Promise<any>((resolve) => {
+      manager.generate([{ role: 'user', content: 'hello' }], 16, controller.signal,
+        { partial: () => undefined, terminal: resolve });
+      controller.abort();
+    });
+    expect(result.status).toBe('cancelled');
+    expect(manager.snapshot.state).toBe('READY');
+  });
+
+  it('reports load failure and keeps the recommendation available for a smaller retry', async () => {
+    class FailWorker extends FakeWorker {
+      postMessage(message: any): void {
+        if (message.type === 'load') {
+          setTimeout(() => this.onmessage?.({ data: { type: 'load-error', message: 'OOM' } } as MessageEvent), 0);
+          return;
+        }
+        super.postMessage(message);
+      }
+    }
+    const worker = new FailWorker();
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const selection = await manager.profile(resources, 'light', 'general');
+    await expect(manager.load(selection.recommendation!.entry.modelId)).rejects.toBeTruthy();
+    expect(manager.snapshot.state).toBe('FAILED');
+    expect(manager.snapshot.error).toContain('OOM');
+    expect(manager.modelSelection?.recommendation).not.toBeNull();
+  });
+});

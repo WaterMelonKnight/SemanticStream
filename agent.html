@@ -101,6 +101,32 @@
       <ul id="capabilities" class="log"></ul>
       <h3>Cost and resources</h3><ul id="budget" class="log"></ul>
     </section>
+    <section class="panel" id="local-llm-panel">
+      <div class="heading"><h2>Browser local LLM</h2><span id="local-state" role="status">IDLE</span></div>
+      <p class="muted">Opt-in WebGPU text model. No cloud API fee. Model download, network, storage and power are not free; these resources stay local.</p>
+      <div class="actions">
+        <label>Mode<select id="local-preference"><option value="light">Light · smallest</option><option value="balanced">Balanced</option></select></label>
+        <label>Task<select id="local-task"><option value="general">General</option><option value="summary">Scene summary</option><option value="structured-events">Structured events</option><option value="decision">Decision output</option></select></label>
+        <button id="local-profile" type="button">Check device</button>
+      </div>
+      <ul id="local-profile-summary" class="log"></ul>
+      <div id="local-recommendation" hidden>
+        <p id="local-recommendation-text" class="muted"></p>
+        <div class="actions">
+          <label>Model<select id="local-model"></select></label>
+          <button id="local-download" class="primary" type="button">Download &amp; load selected model</button>
+          <button id="local-cancel" type="button" disabled>Cancel</button>
+          <button id="local-unload" type="button" disabled>Unload</button>
+          <button id="local-clear" type="button">Clear model cache</button>
+          <button id="local-mock" type="button">Use Mock</button>
+        </div>
+        <progress id="local-progress" max="1" value="0" hidden></progress>
+        <p id="local-progress-text" class="muted"></p>
+        <p id="local-error" class="muted" role="status"></p>
+      </div>
+      <h3>Calibration</h3><ul id="local-calibration" class="log"></ul>
+      <h3>Local model metrics</h3><ul id="local-metrics" class="log"></ul>
+    </section>
     <section class="panel">
       <h2>Lifecycle measurements</h2>
       <p class="muted">Durations use the session clock. Gateway costs are configured-price estimates.</p>
