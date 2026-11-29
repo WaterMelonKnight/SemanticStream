@@ -23,7 +23,7 @@ const PERCEPTION_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; 
   + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'";
 const AGENT_CSP = "default-src 'self'; object-src 'none'; base-uri 'self'; media-src 'self' blob:; "
   + "img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://storage.googleapis.com "
-  + "https://huggingface.co https://*.huggingface.co https://*.xethub.hf.co https://raw.githubusercontent.com; "
+  + "https://huggingface.co https://*.huggingface.co https://hf.co https://us.aws.cdn.hf.co https://us.gcp.cdn.hf.co https://cdn-lfs-us-1.hf.co https://cdn-lfs-eu-1.hf.co https://cdn-lfs.hf.co https://cas-server.xethub.hf.co https://cas-server.xethub-eu.hf.co https://transfer.xethub.hf.co https://transfer.xethub-eu.hf.co https://cas-bridge.xethub.hf.co https://cas-bridge.xethub-eu.hf.co https://*.xethub.hf.co https://raw.githubusercontent.com; "
   + "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'none'";
 
 export function staticFileAllowed(fileName: string): boolean {

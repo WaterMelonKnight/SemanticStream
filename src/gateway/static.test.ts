@@ -42,6 +42,15 @@ describe('gateway static security policy', () => {
     expect(agent).toContain('https://huggingface.co');
     expect(agent).toContain('https://raw.githubusercontent.com');
     expect(agent).toContain('https://*.xethub.hf.co');
+    expect(agent).toContain('https://us.aws.cdn.hf.co');
+    expect(agent).toContain('https://us.gcp.cdn.hf.co');
+    expect(agent).toContain('https://cdn-lfs-us-1.hf.co');
+    expect(agent).toContain('https://cdn-lfs-eu-1.hf.co');
+    expect(agent).toContain('https://cas-server.xethub.hf.co');
+    expect(agent).toContain('https://cas-server.xethub-eu.hf.co');
+    expect(agent).toContain('https://transfer.xethub.hf.co');
+    expect(agent).toContain('https://transfer.xethub-eu.hf.co');
+    expect(agent).not.toContain("connect-src *");
     expect(perception).not.toContain('https://huggingface.co');
   });
 });

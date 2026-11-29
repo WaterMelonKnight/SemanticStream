@@ -5,6 +5,13 @@ export type ArtifactFailureCode =
   | 'ARTIFACT_MISSING' | 'STORAGE_ERROR' | 'GPU_INIT_FAILED' | 'GPU_OOM'
   | 'MODEL_INIT_FAILED' | 'CANCELLED' | 'UNKNOWN';
 
+export interface CspViolation {
+  readonly artifactId: string | null;
+  readonly blockedHost: string | null;
+  readonly effectiveDirective: string;
+  readonly disposition: string;
+}
+
 export interface ArtifactProbe {
   readonly id: string;
   readonly url: string;
@@ -14,6 +21,7 @@ export interface ArtifactProbe {
   readonly errorCode: ArtifactFailureCode | null;
   readonly message: string;
   readonly checkedBytes: number;
+  readonly csp: CspViolation | null;
 }
 
 export interface ArtifactSource {
@@ -32,6 +40,49 @@ export interface ArtifactProbeReport {
 
 export interface FetchLike {
   (input: string, init?: RequestInit): Promise<Response>;
+}
+
+/**
+ * Tracks CSP violations per artifact. It deliberately keeps the blocked URL's
+ * hostname only (never path/query) and the current artifact ID so a failure
+ * cannot be classified as CSP merely because some unrelated request was blocked.
+ */
+export class CspViolationTracker {
+  private currentArtifactId: string | null = null;
+  private readonly violations: CspViolation[] = [];
+  private readonly target: EventTarget | null;
+  private readonly handler = (event: Event) => {
+    const csp = event as Event & { blockedURI?: string; effectiveDirective?: string; disposition?: string };
+    let blockedHost: string | null = null;
+    try { blockedHost = csp.blockedURI ? new URL(csp.blockedURI).hostname : null; } catch { /* non-URL directive */ }
+    this.violations.push({
+      artifactId: this.currentArtifactId,
+      blockedHost,
+      effectiveDirective: String(csp.effectiveDirective ?? '').slice(0, 80),
+      disposition: String(csp.disposition ?? '').slice(0, 32),
+    });
+    if (this.violations.length > 20) this.violations.shift();
+  };
+
+  constructor(target: EventTarget | null = typeof document === 'undefined' ? null : document) {
+    this.target = target;
+    this.target?.addEventListener('securitypolicyviolation', this.handler);
+  }
+
+  begin(artifactId: string): void { this.currentArtifactId = artifactId; }
+  end(): void { this.currentArtifactId = null; }
+
+  lastFor(artifactId: string): CspViolation | null {
+    for (let index = this.violations.length - 1; index >= 0; index -= 1) {
+      if (this.violations[index].artifactId === artifactId) return this.violations[index];
+    }
+    return null;
+  }
+
+  dispose(): void {
+    this.target?.removeEventListener('securitypolicyviolation', this.handler);
+    this.currentArtifactId = null;
+  }
 }
 
 /** The official locked WebLLM model resources. No arbitrary proxy or mirror is accepted here. */
@@ -63,67 +114,88 @@ export async function probeModelArtifacts(
   entry: LocalModelEntry,
   source: ArtifactSource = officialSource(entry),
   signal?: AbortSignal,
+  cspTracker: CspViolationTracker = new CspViolationTracker(),
 ): Promise<ArtifactProbeReport> {
   const probes: ArtifactProbe[] = [];
-  for (const artifact of artifactUrls(source)) {
-    if (signal?.aborted) {
-      probes.push({ id: artifact.id, url: artifact.url, finalUrl: null, status: null, ok: false,
-        errorCode: 'CANCELLED', message: 'Probe cancelled', checkedBytes: 0 });
-      return report(probes, 'CANCELLED', 'Model artifact probe was cancelled.', entry);
+  try {
+    for (const artifact of artifactUrls(source)) {
+      if (signal?.aborted) {
+        probes.push({ id: artifact.id, url: artifact.url, finalUrl: null, status: null, ok: false,
+          errorCode: 'CANCELLED', message: 'Probe cancelled', checkedBytes: 0, csp: null });
+        return report(probes, 'CANCELLED', 'Model artifact probe was cancelled.', entry);
+      }
+      probes.push(await probeOne(fetchImpl, artifact.id, artifact.url, signal, cspTracker));
+      const failed = probes[probes.length - 1];
+      if (!failed.ok) return report(probes, failed.errorCode ?? 'UNKNOWN', failed.message, entry);
     }
-    probes.push(await probeOne(fetchImpl, artifact.id, artifact.url, signal));
-    const failed = probes[probes.length - 1];
-    if (!failed.ok) return report(probes, failed.errorCode ?? 'UNKNOWN', failed.message, entry);
+    return report(probes, null, null, entry);
+  } finally {
+    cspTracker.dispose();
   }
-  return report(probes, null, null, entry);
 }
 
-async function probeOne(fetchImpl: FetchLike, id: string, url: string, signal?: AbortSignal): Promise<ArtifactProbe> {
-  let response: Response;
-  const controller = new AbortController();
+async function probeOne(fetchImpl: FetchLike, id: string, url: string, signal: AbortSignal | undefined,
+  cspTracker: CspViolationTracker): Promise<ArtifactProbe> {
+  let response: Response | undefined;
   let timedOut = false;
-  const onAbort = () => controller.abort();
+  let externalAborted = false;
+  const controller = new AbortController();
+  const onAbort = () => { externalAborted = true; controller.abort(); };
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 8_000);
+  cspTracker.begin(id);
   try {
     response = await fetchImpl(url, {
       method: 'GET', mode: 'cors', redirect: 'follow', cache: 'no-store', signal: controller.signal,
       headers: { Range: 'bytes=0-0' },
     });
-  } catch (error) {
-    const message = timedOut ? 'Artifact request timed out after 8 s'
-      : String(error instanceof Error ? error.message : error).slice(0, 240);
-    const code: ArtifactFailureCode = timedOut ? 'NETWORK_UNREACHABLE'
-      : signal?.aborted || (error instanceof DOMException && error.name === 'AbortError') ? 'CANCELLED'
-        : /csp|content security policy/i.test(message) ? 'CSP_BLOCKED' : 'NETWORK_UNREACHABLE';
-    return { id, url, finalUrl: null, status: null, ok: false, errorCode: code, message, checkedBytes: 0 };
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  }
-  const finalUrl = response.url || null;
-  if (response.type === 'opaque') {
-    return { id, url, finalUrl, status: response.status, ok: false, errorCode: 'CORS_BLOCKED',
-      message: 'Opaque response; CORS headers are missing', checkedBytes: 0 };
-  }
-  if (!response.ok) {
-    const code: ArtifactFailureCode = response.status === 404 ? 'ARTIFACT_MISSING' : 'HTTP_ERROR';
-    return { id, url, finalUrl, status: response.status, ok: false, errorCode: code,
-      message: 'HTTP ' + response.status, checkedBytes: 0 };
-  }
-  try {
+    const finalUrl = response.url || null;
+    if (response.type === 'opaque') {
+      const csp = cspTracker.lastFor(id);
+      return { id, url, finalUrl, status: response.status, ok: false, errorCode: csp ? 'CSP_BLOCKED' : 'CORS_BLOCKED',
+        message: csp ? cspMessage(id, csp) : 'Opaque response; CORS headers are missing', checkedBytes: 0, csp };
+    }
+    if (!response.ok) {
+      const csp = cspTracker.lastFor(id);
+      const code: ArtifactFailureCode = csp ? 'CSP_BLOCKED' : response.status === 404 ? 'ARTIFACT_MISSING' : 'HTTP_ERROR';
+      return { id, url, finalUrl, status: response.status, ok: false, errorCode: code,
+        message: csp ? cspMessage(id, csp) : 'HTTP ' + response.status, checkedBytes: 0, csp };
+    }
     const reader = response.body?.getReader();
     if (!reader) {
-      return { id, url, finalUrl, status: response.status, ok: true, errorCode: null, message: 'Headers reachable', checkedBytes: 0 };
+      return { id, url, finalUrl, status: response.status, ok: true, errorCode: null,
+        message: 'Headers reachable', checkedBytes: 0, csp: null };
     }
+    // The timer remains armed through the body read. A server that sends
+    // headers but stalls the body is cancelled by the same abort controller.
     const chunk = await reader.read();
     await reader.cancel().catch(() => undefined);
     return { id, url, finalUrl, status: response.status, ok: true, errorCode: null,
-      message: 'Range/headers reachable', checkedBytes: chunk.value?.byteLength ?? 0 };
+      message: 'Range/headers/body reachable', checkedBytes: chunk.value?.byteLength ?? 0, csp: null };
   } catch (error) {
-    return { id, url, finalUrl, status: response.status, ok: false, errorCode: 'NETWORK_UNREACHABLE',
-      message: String(error instanceof Error ? error.message : error).slice(0, 240), checkedBytes: 0 };
+    // CSP violation events are delivered as tasks; let a pending event identify
+    // the current artifact before falling back to a generic network failure.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const csp = cspTracker.lastFor(id);
+    const message = timedOut ? 'Artifact request timed out after 8 s'
+      : String(error instanceof Error ? error.message : error).slice(0, 240);
+    const code: ArtifactFailureCode = csp ? 'CSP_BLOCKED'
+      : timedOut ? 'NETWORK_UNREACHABLE'
+        : externalAborted || signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')
+          ? 'CANCELLED' : 'NETWORK_UNREACHABLE';
+    return { id, url, finalUrl: response?.url || null, status: response?.status ?? null, ok: false,
+      errorCode: code, message: csp ? cspMessage(id, csp) : message, checkedBytes: 0, csp };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+    cspTracker.end();
   }
+}
+
+function cspMessage(artifactId: string, csp: CspViolation): string {
+  return 'CSP blocked ' + artifactId
+    + (csp.blockedHost ? ' at ' + csp.blockedHost : '')
+    + (csp.effectiveDirective ? ' (' + csp.effectiveDirective + ')' : '');
 }
 
 function report(probes: readonly ArtifactProbe[], failureCode: ArtifactFailureCode | null, failureMessage: string | null,

@@ -78,9 +78,8 @@ export class LocalLlmManager {
   private stallTimer: ReturnType<typeof setInterval> | null = null;
   private cacheCheckTimer: ReturnType<typeof setTimeout> | null = null;
   private source: ArtifactSource | null = null;
+  private workerCsp: { blockedHost: string | null; effectiveDirective: string } | null = null;
   private sourceOverride: ArtifactSource | null = null;
-  private cspViolation = false;
-  private readonly cspHandler = () => { this.cspViolation = true; };
   private cacheClearResolver: (() => void) | null = null;
   private unloadResolver: (() => void) | null = null;
   private readonly measured = new Map<string, { speed?: number; quality?: number }>();
@@ -155,8 +154,7 @@ export class LocalLlmManager {
     this.error = null;
     this.failureCode = null;
     this.probeReport = null;
-    this.cspViolation = false;
-    this.installCspListener();
+    this.workerCsp = null;
     this.cacheComplete = false;
     this.stalled = false;
     this.cacheCleared = false;
@@ -243,21 +241,8 @@ export class LocalLlmManager {
     if (this.cacheCheckTimer) { clearTimeout(this.cacheCheckTimer); this.cacheCheckTimer = null; }
   }
 
-  private installCspListener(): void {
-    if (typeof document === 'undefined') return;
-    document.removeEventListener('securitypolicyviolation', this.cspHandler);
-    document.addEventListener('securitypolicyviolation', this.cspHandler);
-  }
-
-  private removeCspListener(): void {
-    if (typeof document === 'undefined') return;
-    document.removeEventListener('securitypolicyviolation', this.cspHandler);
-  }
-
   private failWith(code: string, message: string, generation: number): void {
     if (generation !== this.loadGeneration) return;
-    this.removeCspListener();
-    if (this.cspViolation && code === 'NETWORK_UNREACHABLE') code = 'CSP_BLOCKED';
     this.failureCode = code;
     this.error = code + ': ' + message.slice(0, 260);
     this.metrics = { ...this.metrics, errors: this.metrics.errors + 1 };
@@ -286,7 +271,6 @@ export class LocalLlmManager {
     this.loadGeneration += 1;
     this.loadAbort?.abort();
     this.clearLoadTimers();
-    this.removeCspListener();
     this.terminateWorker();
     this.rejectCalibration(new Error('Local model loading was cancelled.'));
     this.progress = null;
@@ -297,7 +281,6 @@ export class LocalLlmManager {
     this.loadGeneration += 1;
     this.loadAbort?.abort();
     this.clearLoadTimers();
-    this.removeCspListener();
     if (!this.worker) {
       this.model = null;
       this.progress = null;
@@ -408,6 +391,11 @@ export class LocalLlmManager {
 
   private onWorkerMessage(message: any, generation: number): void {
     if (generation !== this.loadGeneration) return;
+    if (message.type === 'csp-violation') {
+      this.workerCsp = { blockedHost: typeof message.blockedHost === 'string' ? message.blockedHost.slice(0, 120) : null,
+        effectiveDirective: String(message.effectiveDirective ?? '').slice(0, 80) };
+      return;
+    }
     if (message.type === 'cache-status') {
       if (this.state !== 'PROBING') return;
       this.cacheComplete = Boolean(message.cached);
@@ -460,8 +448,16 @@ export class LocalLlmManager {
       return;
     }
     if (message.type === 'load-error') {
-      const code = classifyFailure(message.message);
-      this.failWith(code, message.message, generation);
+      let code = classifyFailure(message.message);
+      let detail = String(message.message ?? '').slice(0, 260);
+      if (this.workerCsp) {
+        code = 'CSP_BLOCKED';
+        detail = 'CSP blocked worker fetch'
+          + (this.workerCsp.blockedHost ? ' at ' + this.workerCsp.blockedHost : '')
+          + (this.workerCsp.effectiveDirective ? ' (' + this.workerCsp.effectiveDirective + ')' : '')
+          + ' · ' + detail;
+      }
+      this.failWith(code, detail, generation);
       return;
     }
     if (message.type === 'chunk') {

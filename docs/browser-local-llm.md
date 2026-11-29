@@ -171,3 +171,27 @@ The environment has DNS poisoning/filtering rather than an application/CORS/CSP 
 - Chrome (`com.android.chrome`) was installed, but the Android app-launch permission dialog could not be accepted through DSH's system-page boundary. Chrome WebGPU and local model execution on the Redmi are **NOT_TESTED**.
 - Directly opening the official `mlc-chat-config.json` on the phone did not produce readable page content; no redirect or HTTP status could be observed. This is consistent with the same unreachable official network, but it is not counted as a successful fetch.
 - iPhone Safari: **NOT_TESTED** (no iPhone available).
+
+## iPhone artifact redirect CSP fix
+
+The iPhone failure occurred after the config/tokenizer/manifest probes and at `weights-shard-0`, which is where Hugging Face redirects large LFS files away from `huggingface.co`.
+
+Hugging Face's current firewall/proxy allowlist (models-downloading) documents that redirects may target:
+
+- `cas-server.xethub.hf.co`, `cas-server.xethub-eu.hf.co`
+- `transfer.xethub.hf.co`, `transfer.xethub-eu.hf.co`
+- `us.aws.cdn.hf.co`, `us.gcp.cdn.hf.co`
+- `cdn-lfs-us-1.hf.co`, `cdn-lfs-eu-1.hf.co`
+- legacy `cdn-lfs.hf.co`, `cas-bridge.xethub.hf.co` / EU
+- `huggingface.co` and existing `*.huggingface.co`
+
+The previous Agent CSP only had `huggingface.co`, `*.huggingface.co`, `*.xethub.hf.co` and `raw.githubusercontent.com`. It did not cover the two-label `us.aws.cdn.hf.co` / `us.gcp.cdn.hf.co`, the `xethub-eu` sibling, or `cdn-lfs-us-1.hf.co` / `cdn-lfs-eu-1.hf.co`. That exactly matches a weights-only redirect failure. The Agent CSP now lists these exact current/legacy hosts (no `connect-src *`); the same list is used by the Node Gateway's Agent CSP and `public/_headers`. Perception and all other pages are unchanged.
+
+### Diagnostic and probe lifecycle
+
+- `securitypolicyviolation` is attributed to the **current artifact ID** and records only `blockedURI` hostname, `effectiveDirective` and disposition. It is not a global boolean; an unrelated violation cannot make a network failure look like a CSP failure.
+- The worker also reports its own CSP violations, scoped to `worker-fetch`.
+- The probe's 8 s timeout and external abort now cover both response headers and the body read, not just the initial fetch. A stalled weight shard is cancelled as a probe timeout, not left hanging.
+- Artifact errors keep the full URL in the local diagnostic (the blocked CSP field stores hostname only, never query/path).
+
+An iPhone retest is still needed to confirm the exact redirected host now succeeds; if another host appears, the UI will show the blocked hostname/directive and artifact ID rather than a generic `CSP_BLOCKED`.

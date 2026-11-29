@@ -17,6 +17,14 @@ let interrupted = false;
 
 function post(message: unknown): void { scope.postMessage(message); }
 
+scope.addEventListener('securitypolicyviolation', (event) => {
+  const csp = event as SecurityPolicyViolationEvent;
+  let blockedHost: string | null = null;
+  try { blockedHost = csp.blockedURI ? new URL(csp.blockedURI).hostname : null; } catch { /* non-URL */ }
+  post({ type: 'csp-violation', artifactId: 'worker-fetch', blockedHost,
+    effectiveDirective: String(csp.effectiveDirective ?? '').slice(0, 80) });
+});
+
 function appConfigFor(modelId: string, modelBaseUrl: string, modelLibUrl: string): AppConfig {
   const record = prebuiltAppConfig.model_list.find((item) => item.model_id === modelId);
   const model = record ? { ...record, model: modelBaseUrl, model_lib: modelLibUrl }

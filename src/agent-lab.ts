@@ -527,7 +527,10 @@ function renderLocal(snapshot: LocalDeploymentSnapshot): void {
     const failed = snapshot.probe.probes.find((probe) => !probe.ok);
     if (failed) el('local-error').textContent += '\nArtifact ' + failed.id + ' · ' + failed.url
       + (failed.finalUrl && failed.finalUrl !== failed.url ? ' → ' + failed.finalUrl : '')
-      + ' · ' + (failed.status ?? 'no HTTP status') + ' · ' + failed.message;
+      + ' · ' + (failed.status ?? 'no HTTP status') + ' · ' + failed.message
+      + (failed.csp ? '\nCSP violation · artifact ' + (failed.csp.artifactId ?? 'unknown')
+        + ' · blocked host ' + (failed.csp.blockedHost ?? 'unknown')
+        + ' · directive ' + (failed.csp.effectiveDirective || 'unknown') : '');
   }
   el('local-calibration').replaceChildren(...(snapshot.calibration?.checks.length ? snapshot.calibration.checks.map((check) => {
     const item = document.createElement('li');

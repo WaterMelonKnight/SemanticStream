@@ -4,7 +4,7 @@ import { selectModels } from './selector';
 import { LocalLlmManager } from './manager';
 import type { DeviceProfile, DeviceResources } from './types';
 import { LOCAL_MODELS } from './registry';
-import { probeModelArtifacts } from './artifacts';
+import { CspViolationTracker, officialSource, probeModelArtifacts } from './artifacts';
 
 const resources: DeviceResources = { detectorActive: false, cameraActive: false, localModelActive: false, bufferedFrames: 0 };
 
@@ -319,4 +319,79 @@ describe('Deployment reliability', () => {
     expect(probes).toBe(0);
     expect(manager.snapshot.state).toBe('READY');
   });
+});
+
+describe('CSP attribution and artifact boundaries', () => {
+  it('attributes a blocked redirect host to the current artifact, not a global flag', async () => {
+    const target = new EventTarget();
+    const tracker = new CspViolationTracker(target);
+    const urls: string[] = [];
+    const fetch = async (url: string) => {
+      urls.push(url);
+      if (url.endsWith('params_shard_0.bin')) {
+        const event = new Event('securitypolicyviolation');
+        Object.defineProperties(event, {
+          blockedURI: { value: 'https://us.aws.cdn.hf.co/path/to/secret?token=do-not-store' },
+          effectiveDirective: { value: 'connect-src' },
+          disposition: { value: 'enforce' },
+        });
+        target.dispatchEvent(event);
+        throw new TypeError('Load failed');
+      }
+      return new Response(new Uint8Array([0]), { status: 206 });
+    };
+    const report = await probeModelArtifacts(fetch, LOCAL_MODELS[0], officialSource(LOCAL_MODELS[0]), undefined, tracker);
+    expect(report.failureCode).toBe('CSP_BLOCKED');
+    expect(urls.at(-1)).toContain('params_shard_0.bin');
+    const failed = report.probes.at(-1)!;
+    expect(failed.id).toBe('weights-shard-0');
+    expect(failed.csp).toMatchObject({ artifactId: 'weights-shard-0', blockedHost: 'us.aws.cdn.hf.co',
+      effectiveDirective: 'connect-src', disposition: 'enforce' });
+    expect(JSON.stringify(failed)).not.toContain('do-not-store');
+  });
+
+  it('does not inherit a CSP violation recorded for a different artifact', async () => {
+    const target = new EventTarget();
+    const tracker = new CspViolationTracker(target);
+    const event = new Event('securitypolicyviolation');
+    Object.defineProperties(event, {
+      blockedURI: { value: 'https://unrelated.example/secret' },
+      effectiveDirective: { value: 'img-src' },
+    });
+    tracker.begin('config');
+    target.dispatchEvent(event);
+    tracker.end();
+    const report = await probeModelArtifacts(async (url: string) => {
+      if (url.endsWith('params_shard_0.bin')) throw new TypeError('Load failed');
+      return new Response(new Uint8Array([0]), { status: 206 });
+    }, LOCAL_MODELS[0], officialSource(LOCAL_MODELS[0]), undefined, tracker);
+    expect(report.failureCode).toBe('NETWORK_UNREACHABLE');
+    expect(report.probes.at(-1)!.csp).toBeNull();
+  });
+});
+
+it('cancels a probe while the response body is still being read', async () => {
+  let resolveStarted!: () => void;
+  const started = new Promise<void>((resolve) => { resolveStarted = resolve; });
+  const probe = probeModelArtifacts(async (url, init) => {
+    if (url.endsWith('params_shard_0.bin')) {
+      resolveStarted();
+      return new Response(new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => {
+            controller.error(new DOMException('Aborted', 'AbortError'));
+          }, { once: true });
+        },
+      }), { status: 206 });
+    }
+    return new Response(new Uint8Array([0]), { status: 206 });
+  }, LOCAL_MODELS[0], officialSource(LOCAL_MODELS[0]), (() => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 200);
+    return controller.signal;
+  })());
+  await started;
+  const report = await probe;
+  expect(report.failureCode).toBe('CANCELLED');
+  expect(report.probes.at(-1)!.id).toBe('weights-shard-0');
 });

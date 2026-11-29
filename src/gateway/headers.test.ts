@@ -52,6 +52,15 @@ describe('Cloudflare Pages headers', () => {
       expect(rule![0]).toContain('https://huggingface.co');
       expect(rule![0]).toContain('https://raw.githubusercontent.com');
       expect(rule![0]).toContain('https://*.xethub.hf.co');
+      expect(rule![0]).toContain('https://us.aws.cdn.hf.co');
+      expect(rule![0]).toContain('https://us.gcp.cdn.hf.co');
+      expect(rule![0]).toContain('https://cdn-lfs-us-1.hf.co');
+      expect(rule![0]).toContain('https://cdn-lfs-eu-1.hf.co');
+      expect(rule![0]).toContain('https://cas-server.xethub.hf.co');
+      expect(rule![0]).toContain('https://cas-server.xethub-eu.hf.co');
+      expect(rule![0]).toContain('https://transfer.xethub.hf.co');
+      expect(rule![0]).toContain('https://transfer.xethub-eu.hf.co');
+      expect(rule![0]).not.toContain("connect-src *");
     }
     expect(findRule('/perception')![0]).not.toContain('https://huggingface.co');
   });
