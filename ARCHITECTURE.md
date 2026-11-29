@@ -217,6 +217,15 @@ D is not guaranteed to beat the baselines. It misses the capture-pause visible e
 
 The corrected artifacts are `benchmarks/results/phase3a-corrected.{json,csv,md}` and `public/benchmark/phase3a-corrected.json`. They track actual replay delivery times and spatial coverage. The historical reports remain available.
 
+## Phase 4I-L · Browser local LLM
+
+- `src/local-llm/` owns the DOM-free device profiler, locked WebLLM registry, deterministic selector, bounded deployment state machine, calibration and `LocalInferenceProvider`.
+- Device profile reads actual WebGPU adapter/device/features/limits, optional deviceMemory, concurrency, storage and local caches. It does not infer GPU from UA or report unmeasured VRAM/memory/temperature/power.
+- WebLLM runtime (`@mlc-ai/web-llm@0.2.89`) is isolated in a worker and loaded only after explicit user confirmation. The main Agent bundle does not include the WebLLM runtime or weights.
+- Default is Mock. Local models are single-concurrency; switching/background terminates the prior worker; cancellation terminates when the worker cannot confirm interrupt.
+- Models are candidates until actually loaded and calibrated on a WebGPU device. Calibration is a bounded smoke check, not a quality benchmark.
+- Agent-scoped CSP adds only the official Hugging Face/raw.githubusercontent model origins; Perception CSP is unchanged.
+
 ## Phase 4P.2 · Object tracking and semantic events
 
 `src/perception/tracking/` is a pure, bounded tracking layer over `ObjectObservation`. It does not own a model, DOM, inference scheduler or global event bus.

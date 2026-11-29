@@ -19,6 +19,9 @@ import { MonitorSource } from './visual/monitor-source';
 import { ProceduralSource } from './visual/source';
 import type { VisualFrame } from './visual/source';
 import { VideoSource, videoFileProblem } from './visual/video-source';
+import { LocalLlmManager } from './local-llm/manager';
+import { createLocalAgentProvider } from './local-llm/provider';
+import type { LocalDeploymentSnapshot } from './local-llm/types';
 
 function el<T extends HTMLElement = HTMLElement>(id: string): T {
   return document.getElementById(id) as T;
@@ -67,6 +70,10 @@ let lastQuestion = '';
 let poller: BudgetPoller | undefined;
 let refresh: number | undefined;
 let budgetTimer: number | undefined;
+let currentInput: 'camera' | 'video' | 'demo' | null = null;
+const localModels = new LocalLlmManager();
+let localApplied = false;
+let localTelemetryAt = 0;
 const providerAddress = () => gatewaySupported ? 'Supported Gateway address · ' + location.origin
   : 'Gateway is available from its local Node page at 127.0.0.1. External addresses are disabled.';
 const gatewaySupported = location.hostname === '127.0.0.1' && location.protocol === 'http:';
@@ -88,6 +95,7 @@ function replaceSource(): number {
 }
 
 function stopInput(message: string): void {
+  currentInput = null;
   replaceSource();
   agent.suspend();
   context2d(feed).clearRect(0, 0, feed.width, feed.height);
@@ -99,6 +107,7 @@ function scene(systemMonitor: boolean): void {
   const source = systemMonitor ? new MonitorSource(feed) : new ProceduralSource(feed);
   if (source instanceof MonitorSource) monitor = source;
   el('monitor-actions').hidden = !systemMonitor;
+  currentInput = 'demo';
   el('source-state').textContent = systemMonitor ? 'Synthetic system monitor' : 'Procedural test scene';
   void agent.useSource(source, 'demo').catch(() => {
     if (version === generation) stopInput('Scene could not start');
@@ -107,6 +116,7 @@ function scene(systemMonitor: boolean): void {
 
 async function camera(): Promise<void> {
   const version = replaceSource();
+  currentInput = 'camera';
   el('source-state').textContent = 'Waiting for camera permission…';
   const source = new CameraSource(media, feed, (message) => {
     if (version === generation) stopInput(message);
@@ -130,6 +140,7 @@ function localVideo(file: File): void {
     onError: (message) => { if (version === generation) stopInput(message); },
   } });
   video = source;
+  currentInput = 'video';
   el('play').hidden = false;
   void agent.useSource(source, 'video').catch(() => {
     if (version === generation) stopInput('Video could not start');
@@ -429,6 +440,9 @@ function startTimers(): void {
 }
 function background(): void {
   stopTimers();
+  localApplied = false;
+  void localModels.cancel();
+  void localModels.unload();
   disconnect();
   stopInput('Input paused in background. Choose a source to resume.');
   lastQuestion = '';
@@ -438,6 +452,162 @@ function background(): void {
 document.addEventListener('visibilitychange', () => { if (document.hidden) background(); else startTimers(); });
 window.addEventListener('pagehide', background);
 window.addEventListener('pageshow', (event) => { if (event.persisted && !document.hidden) startTimers(); });
+
+
+function formatLocalBytes(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes)) return 'unknown';
+  if (bytes >= 1024 * 1024 * 1024) return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GiB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MiB';
+}
+
+function renderLocal(snapshot: LocalDeploymentSnapshot): void {
+  el('local-state').textContent = snapshot.state;
+  const profile = localModels.deviceProfile;
+  const selection = localModels.modelSelection;
+  const summary: string[] = [];
+  if (profile) {
+    const gpu = profile.webgpu;
+    summary.push('WebGPU · adapter ' + (gpu.adapterAvailable ? 'yes' : 'no') + ' · device '
+      + (gpu.deviceAvailable ? 'yes' : 'no') + ' · shader-f16 ' + (gpu.shaderF16 ? 'yes' : 'no')
+      + (gpu.software === true ? ' · SOFTWARE adapter (not hardware proof)' : '')
+      + (gpu.adapterInfo?.architecture ? ' · ' + gpu.adapterInfo.architecture : '')
+      + (gpu.reason ? ' · ' + gpu.reason : ''));
+    summary.push('limits · maxBufferSize ' + formatLocalBytes(gpu.limits.maxBufferSize)
+      + ' · maxStorageBufferBindingSize ' + formatLocalBytes(gpu.limits.maxStorageBufferBindingSize));
+    summary.push('memory · deviceMemory ' + (profile.deviceMemoryGb === null ? 'unknown' : profile.deviceMemoryGb + ' GB')
+      + ' · hardwareConcurrency ' + (profile.hardwareConcurrency ?? 'unknown'));
+    summary.push('storage · ' + (profile.storage ? formatLocalBytes(profile.storage.usageBytes) + ' used / '
+      + formatLocalBytes(profile.storage.quotaBytes) + ' quota' : 'unknown'));
+    summary.push('resources · detector ' + (profile.resources.detectorActive ? 'on' : 'off') + ' · camera '
+      + (profile.resources.cameraActive ? 'on' : 'off') + ' · local model '
+      + (profile.resources.localModelActive ? 'on' : 'off') + ' · buffered '
+      + (profile.resources.bufferedFrames ?? 'unknown'));
+    summary.push('cache · ' + (profile.cachedModelIds.length ? profile.cachedModelIds.join(', ') : 'no WebLLM model artifacts detected'));
+    summary.push('local-only profile · hardware fingerprint not uploaded');
+  } else {
+    summary.push('Device not profiled. Click Check device. No model or runtime is loaded until you download one.');
+  }
+  list('local-profile-summary', summary);
+  el('local-recommendation').hidden = !selection;
+  if (!selection) return;
+  const recommended = selection.recommendation;
+  const selectedId = el<HTMLSelectElement>('local-model').value || recommended?.entry.modelId || '';
+  el<HTMLSelectElement>('local-model').replaceChildren(...selection.compatible.map((item) => {
+    const option = document.createElement('option');
+    option.value = item.entry.modelId;
+    option.textContent = item.entry.tier + ' · ' + item.entry.quantization + ' · '
+      + (item.entry.downloadBytes === null ? 'download unknown' : formatLocalBytes(item.entry.downloadBytes));
+    option.selected = item.entry.modelId === selectedId;
+    return option;
+  }));
+  const entry = selection.compatible.find((item) => item.entry.modelId === selectedId) ?? recommended;
+  el('local-recommendation-text').textContent = entry
+    ? entry.entry.modelId + ' · ' + formatLocalBytes(entry.entry.downloadBytes) + ' download · '
+      + formatLocalBytes(entry.entry.estimatedVRAMBytes) + ' WebLLM-estimated VRAM · confidence ' + entry.confidence
+      + ' · ' + entry.entry.license + '\nReasons: ' + entry.reasons.join('; ')
+      + (entry.risks.length ? '\nRisks: ' + entry.risks.join('; ') : '')
+      + (selection.blocked.length ? '\nBlocked: ' + selection.blocked.map((item) => item.entry.modelId).join(', ') : '')
+    : 'No compatible model. ' + selection.blocked.map((item) => item.reasons.join('; ')).join(' | ');
+  const busy = snapshot.state === 'PROBING' || snapshot.state === 'DOWNLOADING' || snapshot.state === 'INITIALIZING' || snapshot.state === 'CALIBRATING';
+  el<HTMLButtonElement>('local-download').disabled = busy || snapshot.state === 'READY' || !entry;
+  el<HTMLButtonElement>('local-download').textContent = snapshot.state === 'FAILED'
+    ? 'Retry download & load selected model' : 'Download & load selected model';
+  el<HTMLButtonElement>('local-cancel').disabled = !busy;
+  el<HTMLButtonElement>('local-unload').disabled = snapshot.state !== 'READY';
+  el<HTMLProgressElement>('local-progress').hidden = !snapshot.progress;
+  el<HTMLProgressElement>('local-progress').value = snapshot.progress?.fraction ?? 0;
+  el('local-progress-text').textContent = snapshot.progress
+    ? Math.round(snapshot.progress.fraction * 100) + '% · ' + snapshot.progress.text
+      + (snapshot.metrics.downloadMs !== null ? ' · elapsed ' + snapshot.metrics.downloadMs + ' ms' : '')
+      + (snapshot.stalled ? ' · stalled: no progress for over 20 s' : '') : '';
+  el('local-error').textContent = snapshot.error
+    ? (snapshot.failureCode ? snapshot.failureCode + ' · ' : '') + snapshot.error
+    : (snapshot.cacheComplete ? 'WebLLM reports a complete model cache.' : '');
+  if (snapshot.probe && !snapshot.probe.ok) {
+    const failed = snapshot.probe.probes.find((probe) => !probe.ok);
+    if (failed) el('local-error').textContent += '\nArtifact ' + failed.id + ' · ' + failed.url
+      + (failed.finalUrl && failed.finalUrl !== failed.url ? ' → ' + failed.finalUrl : '')
+      + ' · ' + (failed.status ?? 'no HTTP status') + ' · ' + failed.message
+      + (failed.csp ? '\nCSP violation · artifact ' + (failed.csp.artifactId ?? 'unknown')
+        + ' · blocked host ' + (failed.csp.blockedHost ?? 'unknown')
+        + ' · directive ' + (failed.csp.effectiveDirective || 'unknown') : '');
+  }
+  el('local-calibration').replaceChildren(...(snapshot.calibration?.checks.length ? snapshot.calibration.checks.map((check) => {
+    const item = document.createElement('li');
+    item.textContent = (check.passed ? 'PASS' : 'FAIL') + ' · ' + check.id + ' · ' + check.language
+      + ' · first ' + (check.firstTextMs ?? '—') + ' ms · ' + check.output.slice(0, 100);
+    return item;
+  }) : [Object.assign(document.createElement('li'), { textContent: snapshot.calibration
+    ? (snapshot.calibration.verified ? 'verified' : 'NOT VERIFIED · ' + (snapshot.calibration.failureReason ?? 'basic checks failed'))
+    : 'No calibration yet.' })]));
+  const metrics = snapshot.metrics;
+  list('local-metrics', [
+    'download/load · ' + (metrics.downloadMs ?? '—') + ' ms / ' + (metrics.loadMs ?? '—') + ' ms',
+    'first text · ' + (metrics.firstTextMs ?? '—') + ' ms · generation '
+      + (metrics.generationTokensPerSecond ?? 'unknown') + ' tok/s',
+    'known usage · ' + metrics.knownInputTokens + ' input / ' + metrics.knownOutputTokens + ' output tokens',
+    'cache estimate · ' + formatLocalBytes(metrics.cacheUsageBytes) + ' · errors ' + metrics.errors,
+    'No cloud API fee. Network, storage and power costs are not zero.',
+  ]);
+  if (snapshot.state === 'READY' && snapshot.calibration?.verified && !localApplied) {
+    try {
+      const model = snapshot.model;
+      if (model) { agent.setProvider(createLocalAgentProvider(localModels, model)); localApplied = true; }
+    } catch (error) {
+      el('local-error').textContent = error instanceof Error ? error.message : 'Local provider could not be applied';
+    }
+  }
+  const now = performance.now();
+  if (now - localTelemetryAt >= 1_000) {
+    localTelemetryAt = now;
+    const identity = { sessionId: agent.snapshot().sessionId };
+    const gauge = (name: string, value: number | null, unit: string) => { if (value !== null) agent.telemetry.gauge(now, 'model', name, value, unit, 'real', identity); };
+    gauge('local_download_ms', metrics.downloadMs, 'ms');
+    gauge('local_load_ms', metrics.loadMs, 'ms');
+    gauge('local_first_text_ms', metrics.firstTextMs, 'ms');
+    gauge('local_tokens_per_second', metrics.generationTokensPerSecond, 'tokens_per_second');
+    gauge('local_known_input_tokens', metrics.knownInputTokens, 'tokens');
+    gauge('local_known_output_tokens', metrics.knownOutputTokens, 'tokens');
+    gauge('local_cache_bytes', metrics.cacheUsageBytes, 'bytes');
+    gauge('local_errors', metrics.errors, 'errors');
+  }
+}
+
+localModels.subscribe(renderLocal);
+el('local-profile').onclick = async () => {
+  const snap = agent.snapshot();
+  el<HTMLButtonElement>('local-profile').disabled = true;
+  try {
+    await localModels.profile({
+      detectorActive: snap.detector === 'ready', cameraActive: currentInput === 'camera',
+      localModelActive: localModels.ready, bufferedFrames: snap.evidence?.buffer.frameCount ?? null,
+    }, el<HTMLSelectElement>('local-preference').value as 'light' | 'balanced',
+      el<HTMLSelectElement>('local-task').value as 'general' | 'summary' | 'structured-events' | 'decision');
+  } catch (error) {
+    el('local-error').textContent = error instanceof Error ? error.message : 'Device profiling failed';
+  } finally { el<HTMLButtonElement>('local-profile').disabled = false; }
+};
+el('local-download').onclick = async () => {
+  const modelId = el<HTMLSelectElement>('local-model').value;
+  const entry = localModels.modelSelection?.compatible.find((item) => item.entry.modelId === modelId);
+  if (!entry) return;
+  if (!window.confirm('Download and initialize ' + entry.entry.modelId + '? Download '
+    + formatLocalBytes(entry.entry.downloadBytes) + '. This uses storage, network and GPU resources; no cloud API fee.')) return;
+  try { await localModels.load(modelId); }
+  catch { renderLocal(localModels.snapshot); }
+};
+el('local-cancel').onclick = () => localModels.cancel();
+el('local-unload').onclick = () => { localApplied = false; void localModels.unload(); };
+el('local-clear').onclick = () => { localApplied = false; void localModels.clearCache().then((ok) => {
+  el('local-error').textContent = ok ? 'WebLLM model caches cleared.' : 'WebLLM caches could not be fully cleared.';
+}); };
+el('local-mock').onclick = () => { localApplied = false; disconnect(); };
+el('local-use-static').onclick = () => { try {
+  localModels.useLocalStaticSource(el<HTMLInputElement>('local-static-base').value, el<HTMLInputElement>('local-static-lib').value);
+  el('local-error').textContent = 'Using same-origin local static official files; explicit confirmation still required.';
+} catch (error) { el('local-error').textContent = error instanceof Error ? error.message : 'Invalid local static source'; } };
+el('local-use-official').onclick = () => { localModels.useOfficialSource(); el('local-error').textContent = 'Using official locked WebLLM sources.'; };
+el('local-model').onchange = () => renderLocal(localModels.snapshot);
 
 configureTask();
 if (!document.hidden) { scene(true); startTimers(); }

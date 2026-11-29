@@ -101,6 +101,14 @@
 - Phase 4I contracts and synthetic tracking/event benchmark; no paid model or scheduler changes.
 - Review hardening: expired-first bounded eviction with history cleanup, 10,000-track churn coverage, explicit completion-time events, strict session/time/observation validation, future-evidence protection and per-instance benchmark metrics.
 
+## Phase 4I-L · Browser local LLM
+
+- Locked WebLLM 0.2.89/Qwen2.5 0.5B–1.5B MLC registry with measured download sizes and published VRAM estimates.
+- Actual WebGPU adapter/device/feature/limit profiling; deterministic light/balanced model recommendation with hard compatibility filters.
+- Explicit download consent, progress, cancel, unload, cache clear, single-instance lifecycle and runtime calibration.
+- Lazy worker inference and AgentProvider integration; no cloud API fee, no automatic paid fallback.
+- Real WebGPU/device execution remains NOT_TESTED until a capable desktop/mobile browser is exercised.
+
 ## Next · Deployed validation and additional modalities
 
 

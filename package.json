@@ -34,6 +34,7 @@
     "vitest": "^5.1.1"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^1.2.3"
+    "@mediapipe/tasks-vision": "^1.2.3",
+    "@mlc-ai/web-llm": "^0.2.89"
   }
 }
