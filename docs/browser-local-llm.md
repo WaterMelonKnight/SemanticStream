@@ -199,3 +199,12 @@ The previous Agent CSP only had `huggingface.co`, `*.huggingface.co`, `*.xethub.
 - Artifact errors keep the full URL in the local diagnostic (the blocked CSP field stores hostname only, never query/path).
 
 An iPhone retest is still needed to confirm the exact redirected host now succeeds; if another host appears, the UI will show the blocked hostname/directive and artifact ID rather than a generic `CSP_BLOCKED`.
+
+### Redmi 22081212C / Chrome check (2026-11-29)
+
+- Chrome exposed a real WebGPU adapter/device: `adapter yes`, `device yes`, `shader-f16 no`.
+- Limits: `maxBufferSize` 1.00 GiB, `maxStorageBufferBindingSize` **128.0 MiB**, deviceMemory 8 GB, storage quota 134.16 GiB.
+- The 0.5B required limits were aligned with WebLLM's runtime fallback minimums (256 MiB buffer / 128 MiB storage buffer), so the selector recommended **Qwen2.5-0.5B-Instruct-q4f32_1-MLC** instead of rejecting the device.
+- Download was explicitly confirmed, but the **first artifact probe** (`mlc-chat-config.json` on `huggingface.co`) failed after 8 s as **NETWORK_UNREACHABLE**. There was no CSP violation and no model file/cache write. This is a Redmi network reachability limitation, not a CSP or GPU failure.
+- Therefore **Redmi model download/initialization/calibration remains NOT_TESTED**; no full weights were downloaded on the Redmi.
+- The iPhone had already cached 277.4 MiB and loaded the 0.5B q4f16 model; it still needs completed calibration and a real generation test before being called verified.
