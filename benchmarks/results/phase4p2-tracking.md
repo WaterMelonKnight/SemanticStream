@@ -8,17 +8,17 @@
 
 | Fixture | Config | Sessions | Raw det. | Assoc. correct / denominator | ID switches | Reappear switches | Type P/R | Instance P/R | FP/FN | Dup. | Mean latency ms | Index entries | Processing ms |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| moving-object | fixture-tuned | moving-object | 10 | 10/10 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 80 | 1 | 2.034 |
-| stationary-jitter | fixture-tuned | stationary-jitter | 14 | 14/14 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 275 | 1 | 0.289 |
-| crossing-same-category | fixture-tuned | crossing-same-category | 10 | 10/10 | 0 | 0 | 0.667/1.000 | NOT_MEASURED | — | 0 | — | 3 | 10.290 |
-| short-occlusion | fixture-tuned | short-occlusion | 3 | 3/3 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 150 | 1 | 0.074 |
+| moving-object | fixture-tuned | moving-object | 10 | 10/10 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 80 | 1 | 2.055 |
+| stationary-jitter | fixture-tuned | stationary-jitter | 14 | 14/14 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 275 | 1 | 0.280 |
+| crossing-same-category | fixture-tuned | crossing-same-category | 10 | 10/10 | 0 | 0 | 0.667/1.000 | NOT_MEASURED | — | 0 | — | 3 | 10.424 |
+| short-occlusion | fixture-tuned | short-occlusion | 3 | 3/3 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 150 | 1 | 0.068 |
 | occlusion-id-switch | fixture-tuned | occlusion-id-switch | 6 | 4/6 | 2 | 2 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 2 | 0.183 |
-| expiry-gap | fixture-tuned | expiry-gap | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 917 | 1 | 0.063 |
-| low-confidence | fixture-tuned | low-confidence | 6 | 0/6 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | — | 0 | 0.057 |
-| irregular-intervals | fixture-tuned | irregular-intervals | 5 | 5/5 | 0 | 0 | 0.750/1.000 | 0.250/0.333 | 3/2 | 0 | 300 | 1 | 0.072 |
-| skipped-vs-empty | fixture-tuned | skipped-vs-empty | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 125 | 1 | 0.053 |
+| expiry-gap | fixture-tuned | expiry-gap | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 917 | 1 | 0.072 |
+| low-confidence | fixture-tuned | low-confidence | 6 | 0/6 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | — | 0 | 0.043 |
+| irregular-intervals | fixture-tuned | irregular-intervals | 5 | 5/5 | 0 | 0 | 0.750/1.000 | 0.250/0.333 | 3/2 | 0 | 300 | 1 | 0.074 |
+| skipped-vs-empty | fixture-tuned | skipped-vs-empty | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 125 | 1 | 0.048 |
 | session-switch | fixture-tuned | session-switch,second | 4 | 4/4 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 50 | 1 | 0.060 |
-| camera-pan-ambiguity | fixture-tuned | camera-pan-ambiguity | 8 | 8/8 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 1 | 0.087 |
+| camera-pan-ambiguity | fixture-tuned | camera-pan-ambiguity | 8 | 8/8 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 1 | 0.084 |
 
 Association denominator includes every synthetic detection, including unmatched and low-confidence detections. Crossing and camera-pan identity/event instances are NOT_MEASURED, not silently treated as zero. The separate production-default run uses no fixture-tuned thresholds.
 
@@ -32,16 +32,16 @@ Association denominator includes every synthetic detection, including unmatched 
 
 | Fixture | Config | Sessions | Raw det. | Assoc. correct / denominator | ID switches | Reappear switches | Type P/R | Instance P/R | FP/FN | Dup. | Mean latency ms | Index entries | Processing ms |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| moving-object | production-default | moving-object | 10 | 10/10 | 0 | 0 | 1.000/1.000 | 1.000/0.600 | 0/2 | 0 | 67 | 1 | 0.100 |
-| stationary-jitter | production-default | stationary-jitter | 14 | 14/14 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 900 | 1 | 0.192 |
-| crossing-same-category | production-default | crossing-same-category | 10 | 10/10 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 3 | 0.107 |
-| short-occlusion | production-default | short-occlusion | 3 | 3/3 | 0 | 0 | 1.000/0.333 | 1.000/0.333 | 0/2 | 0 | 50 | 1 | 0.066 |
-| occlusion-id-switch | production-default | occlusion-id-switch | 6 | 4/6 | 2 | 2 | 1.000/0.333 | NOT_MEASURED | — | 0 | — | 2 | 0.110 |
-| expiry-gap | production-default | expiry-gap | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 1917 | 1 | 0.064 |
-| low-confidence | production-default | low-confidence | 6 | 0/6 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | — | 0 | 0.042 |
-| irregular-intervals | production-default | irregular-intervals | 5 | 5/5 | 0 | 0 | 0.500/0.333 | 0.500/0.333 | 1/2 | 0 | 300 | 1 | 0.058 |
-| skipped-vs-empty | production-default | skipped-vs-empty | 2 | 2/2 | 0 | 0 | 1.000/0.500 | 1.000/0.500 | 0/1 | 0 | 50 | 1 | 0.025 |
-| session-switch | production-default | session-switch,second | 4 | 4/4 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 50 | 1 | 0.035 |
-| camera-pan-ambiguity | production-default | camera-pan-ambiguity | 8 | 8/8 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 1 | 0.069 |
+| moving-object | production-default | moving-object | 10 | 10/10 | 0 | 0 | 1.000/1.000 | 1.000/0.600 | 0/2 | 0 | 67 | 1 | 0.115 |
+| stationary-jitter | production-default | stationary-jitter | 14 | 14/14 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 900 | 1 | 0.215 |
+| crossing-same-category | production-default | crossing-same-category | 10 | 10/10 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 3 | 0.115 |
+| short-occlusion | production-default | short-occlusion | 3 | 3/3 | 0 | 0 | 1.000/0.333 | 1.000/0.333 | 0/2 | 0 | 50 | 1 | 0.043 |
+| occlusion-id-switch | production-default | occlusion-id-switch | 6 | 4/6 | 2 | 2 | 1.000/0.333 | NOT_MEASURED | — | 0 | — | 2 | 1.144 |
+| expiry-gap | production-default | expiry-gap | 2 | 2/2 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 1917 | 1 | 0.066 |
+| low-confidence | production-default | low-confidence | 6 | 0/6 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | — | 0 | 0.032 |
+| irregular-intervals | production-default | irregular-intervals | 5 | 5/5 | 0 | 0 | 0.500/0.333 | 0.500/0.333 | 1/2 | 0 | 300 | 1 | 0.070 |
+| skipped-vs-empty | production-default | skipped-vs-empty | 2 | 2/2 | 0 | 0 | 1.000/0.500 | 1.000/0.500 | 0/1 | 0 | 50 | 1 | 0.026 |
+| session-switch | production-default | session-switch,second | 4 | 4/4 | 0 | 0 | 1.000/1.000 | 1.000/1.000 | 0/0 | 0 | 50 | 1 | 0.041 |
+| camera-pan-ambiguity | production-default | camera-pan-ambiguity | 8 | 8/8 | 0 | 0 | 1.000/1.000 | NOT_MEASURED | — | 0 | — | 1 | 0.073 |
 
 Association denominator includes every synthetic detection, including unmatched and low-confidence detections. Crossing and camera-pan identity/event instances are NOT_MEASURED, not silently treated as zero. The separate production-default run uses no fixture-tuned thresholds.
