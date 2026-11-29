@@ -4,13 +4,15 @@ import { selectModels } from './selector';
 import { LocalLlmManager } from './manager';
 import type { DeviceProfile, DeviceResources } from './types';
 import { LOCAL_MODELS } from './registry';
+import { probeModelArtifacts } from './artifacts';
 
 const resources: DeviceResources = { detectorActive: false, cameraActive: false, localModelActive: false, bufferedFrames: 0 };
 
 function profile(overrides: Partial<DeviceProfile> = {}): DeviceProfile {
   return {
     webgpu: { available: true, adapterAvailable: true, deviceAvailable: true, shaderF16: true,
-      features: ['shader-f16'], limits: { maxBufferSize: 4_000_000_000, maxStorageBufferBindingSize: 1_000_000_000 } },
+      features: ['shader-f16'], limits: { maxBufferSize: 4_000_000_000, maxStorageBufferBindingSize: 1_000_000_000 },
+      adapterInfo: null, software: null },
     deviceMemoryGb: 8, hardwareConcurrency: 8, storage: { usageBytes: 10_000, quotaBytes: 10_000_000_000 },
     resources, cachedModelIds: [], profiledAtMs: 1, note: 'local-only; no hardware fingerprint uploaded',
     ...overrides,
@@ -78,6 +80,10 @@ describe('ModelSelector', () => {
   });
 });
 
+async function fakeFetch(_url: string): Promise<Response> {
+  return new Response(new Uint8Array([0]), { status: 206 });
+}
+
 class FakeWorker {
   onmessage: ((event: MessageEvent) => void) | null = null;
   terminated = false;
@@ -88,7 +94,11 @@ class FakeWorker {
   terminate(): void { this.terminated = true; }
   private send(data: unknown): void { this.onmessage?.({ data } as MessageEvent); }
   private handle(message: any): void {
-    if (message.type === 'load') {
+    if (message.type === 'cache-check') {
+      this.send({ type: 'cache-status', modelId: message.modelId, cached: false });
+    } else if (message.type === 'clear-cache') {
+      this.send({ type: 'cache-cleared', modelId: message.modelId });
+    } else if (message.type === 'load') {
       this.send({ type: 'state', state: 'DOWNLOADING' });
       this.send({ type: 'progress', progress: 0.5, text: 'Fetching model' });
       this.send({ type: 'progress', progress: 1, text: 'Loading model' });
@@ -116,7 +126,7 @@ function fakeProfile(resourcesNow: DeviceResources = resources): DeviceProfile {
 describe('LocalLlmManager', () => {
   it('profiles, recommends, requires explicit load, calibrates and unloads', async () => {
     const worker = new FakeWorker();
-    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(), fakeFetch);
     const selection = await manager.profile(resources, 'light', 'general');
     expect(manager.snapshot.state).toBe('RECOMMENDED');
     expect(selection.recommendation?.entry.tier).toBe('0.5b');
@@ -137,7 +147,7 @@ describe('LocalLlmManager', () => {
 
   it('cancels loading and exposes failure for a smaller candidate', async () => {
     const worker = new FakeWorker();
-    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(), fakeFetch);
     const selection = await manager.profile(resources, 'light', 'general');
     const loading = manager.load(selection.recommendation!.entry.modelId);
     manager.cancel();
@@ -159,7 +169,7 @@ describe('LocalLlmManager', () => {
           firstTextMs: 1, totalMs: 2, tokensPerSecond: 1 });
       } else original(message);
     };
-    const manager = new LocalLlmManager(LOCAL_MODELS, () => bad as any, async () => fakeProfile());
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => bad as any, async () => fakeProfile(), fakeFetch);
     const selection = await manager.profile(resources, 'light', 'general');
     const report = await manager.load(selection.recommendation!.entry.modelId);
     expect(manager.snapshot.state).toBe('READY');
@@ -184,7 +194,7 @@ describe('LocalLlmManager failure/cancel paths', () => {
       }
     }
     const worker = new SlowWorker();
-    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(), fakeFetch);
     const selection = await manager.profile(resources, 'light', 'general');
     await manager.load(selection.recommendation!.entry.modelId);
     expect(manager.ready).toBe(true);
@@ -209,11 +219,104 @@ describe('LocalLlmManager failure/cancel paths', () => {
       }
     }
     const worker = new FailWorker();
-    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile());
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(), fakeFetch);
     const selection = await manager.profile(resources, 'light', 'general');
     await expect(manager.load(selection.recommendation!.entry.modelId)).rejects.toBeTruthy();
     expect(manager.snapshot.state).toBe('FAILED');
     expect(manager.snapshot.error).toContain('OOM');
     expect(manager.modelSelection?.recommendation).not.toBeNull();
+  });
+});
+
+describe('Artifact resolver', () => {
+  it('probes only small ranges across config/tokenizer/manifest/shard/wasm', async () => {
+    const urls: string[] = [];
+    const fetch = async (url: string) => {
+      urls.push(url);
+      return new Response(new Uint8Array([0]), { status: 206, headers: { 'Content-Range': 'bytes 0-0/10' } });
+    };
+    const report = await probeModelArtifacts(fetch, LOCAL_MODELS[0]);
+    expect(report.ok).toBe(true);
+    expect(report.probes).toHaveLength(5);
+    expect(report.probes.every((probe) => probe.ok)).toBe(true);
+    expect(urls.some((url) => url.endsWith('/mlc-chat-config.json'))).toBe(true);
+    expect(urls.some((url) => url.endsWith('/tokenizer.json'))).toBe(true);
+    expect(urls.some((url) => url.endsWith('/ndarray-cache.json'))).toBe(true);
+    expect(urls.some((url) => url.endsWith('/params_shard_0.bin'))).toBe(true);
+    expect(urls.some((url) => url.endsWith('.wasm'))).toBe(true);
+  });
+
+  it('classifies HTTP/CORS/network failures distinctly', async () => {
+    const notFound = await probeModelArtifacts(async () => new Response('missing', { status: 404 }), LOCAL_MODELS[0]);
+    expect(notFound.failureCode).toBe('ARTIFACT_MISSING');
+    const forbidden = await probeModelArtifacts(async () => new Response('no', { status: 403 }), LOCAL_MODELS[0]);
+    expect(forbidden.failureCode).toBe('HTTP_ERROR');
+    const network = await probeModelArtifacts(async () => { throw new TypeError('Failed to fetch'); }, LOCAL_MODELS[0]);
+    expect(network.failureCode).toBe('NETWORK_UNREACHABLE');
+    const opaque = await probeModelArtifacts(async () => ({ type: 'opaque', status: 0, ok: false, url: 'https://x' } as any), LOCAL_MODELS[0]);
+    expect(opaque.failureCode).toBe('CORS_BLOCKED');
+  });
+
+  it('uses explicit appConfig fields and cache status before probing', async () => {
+    class CapturingWorker extends FakeWorker {
+      loadMessage: any;
+      cacheChecks = 0;
+      postMessage(message: any): void {
+        if (message.type === 'cache-check') { this.cacheChecks += 1; this.onmessage?.({ data: { type: 'cache-status', modelId: message.modelId, cached: false } } as MessageEvent); return; }
+        if (message.type === 'load') { this.loadMessage = message; super.postMessage(message); return; }
+        super.postMessage(message);
+      }
+    }
+    const worker = new CapturingWorker();
+    let probed = 0;
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(),
+      async () => { probed += 1; return new Response(new Uint8Array([0]), { status: 206 }); });
+    const selection = await manager.profile(resources, 'light', 'general');
+    await manager.load(selection.recommendation!.entry.modelId);
+    expect(worker.cacheChecks).toBe(1);
+    expect(probed).toBe(5);
+    expect(worker.loadMessage.modelBaseUrl).toContain('huggingface.co');
+    expect(worker.loadMessage.modelLibUrl).toContain('raw.githubusercontent.com');
+    expect(worker.loadMessage.modelId).toBe(selection.recommendation!.entry.modelId);
+  });
+});
+
+describe('Deployment reliability', () => {
+  it('fails before worker load when a small artifact probe is unreachable', async () => {
+    class NoLoadWorker extends FakeWorker {
+      loads = 0;
+      postMessage(message: any): void {
+        if (message.type === 'cache-check') { this.onmessage?.({ data: { type: 'cache-status', modelId: message.modelId, cached: false } } as MessageEvent); return; }
+        if (message.type === 'load') { this.loads += 1; return; }
+        super.postMessage(message);
+      }
+    }
+    const worker = new NoLoadWorker();
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(),
+      async () => new Response('blocked', { status: 403 }));
+    const selection = await manager.profile(resources, 'light', 'general');
+    await expect(manager.load(selection.recommendation!.entry.modelId)).rejects.toBeTruthy();
+    expect(manager.snapshot.state).toBe('FAILED');
+    expect(manager.snapshot.failureCode).toBe('HTTP_ERROR');
+    expect(worker.loads).toBe(0);
+    expect(manager.snapshot.model).toBeTruthy();
+  });
+
+  it('skips artifact probing when WebLLM reports a complete cache', async () => {
+    class CachedWorker extends FakeWorker {
+      postMessage(message: any): void {
+        if (message.type === 'cache-check') { this.onmessage?.({ data: { type: 'cache-status', modelId: message.modelId, cached: true } } as MessageEvent); return; }
+        super.postMessage(message);
+      }
+    }
+    const worker = new CachedWorker();
+    let probes = 0;
+    const manager = new LocalLlmManager(LOCAL_MODELS, () => worker as any, async () => fakeProfile(),
+      async () => { probes += 1; return new Response('no', { status: 500 }); });
+    const selection = await manager.profile(resources, 'light', 'general');
+    await manager.load(selection.recommendation!.entry.modelId);
+    expect(manager.snapshot.cacheComplete).toBe(true);
+    expect(probes).toBe(0);
+    expect(manager.snapshot.state).toBe('READY');
   });
 });

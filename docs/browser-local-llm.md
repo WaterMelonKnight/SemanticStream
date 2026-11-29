@@ -107,3 +107,60 @@ Unit tests cover:
 - Agent-scoped CSP vs Perception CSP.
 
 Real WebGPU inference, model initialization/calibration, device-loss, iPhone Safari and Redmi local-model execution remain **NOT_TESTED** in this environment. The only real WebGPU attempt failed at the official Hugging Face network fetch, not at a fabricated compatibility claim. No paid API or cloud LLM was used.
+
+## Artifact delivery and diagnostics (Phase 4I-L follow-up)
+
+### Explicit resource configuration
+
+The worker now passes an explicit `AppConfig` to `CreateMLCEngine`:
+
+- the locked `prebuiltAppConfig` record is cloned for the selected model;
+- `ModelRecord.model` is replaced with the resolved model base URL;
+- `ModelRecord.model_lib` is replaced with the explicit locked Wasm library URL;
+- the same `AppConfig` is used for `hasModelInCache` and `deleteModelAllInfoInCache`.
+
+This prevents a recommended model from silently loading a different built-in library and gives the UI/worker one source of truth. The official mode uses the registry's `sourceUrl` / `modelLibUrl`. A `localStaticSource(base, lib)` API is available for operator-hosted official files; it requires the files under a `.../resolve/main/` path and is not an open URL proxy or mirror.
+
+### Small probes before download
+
+`probeModelArtifacts()` performs only `Range: bytes=0-0` GETs, with an 8 s timeout per request, against:
+
+1. `mlc-chat-config.json`
+2. `tokenizer.json`
+3. `ndarray-cache.json`
+4. `params_shard_0.bin`
+5. the model-library Wasm URL
+
+It records HTTP status, final redirect URL, checked bytes, and one of `NETWORK_UNREACHABLE`, `CSP_BLOCKED`, `CORS_BLOCKED`, `HTTP_ERROR`, `ARTIFACT_MISSING`, `CANCELLED`, or `UNKNOWN`. It stops at the first failure. The UI prints the failed artifact URL/domain and status. No full weight download starts if a small probe fails.
+
+The worker first asks `hasModelInCache` with the explicit appConfig. A complete official cache skips network probing and goes straight to initialization; a partial cache is not treated as complete, because only the official cache API decides that. Clear cache calls the official cache API before falling back to deleting known WebLLM cache names. Worker/cache messages are fenced by a load generation; an unload cannot be followed by a late calibration setting `READY`.
+
+### Observed blocker in the current environment
+
+The environment has DNS poisoning/filtering rather than an application/CORS/CSP failure:
+
+| Check | Result |
+| --- | --- |
+| `huggingface.co` DNS | returned `199.16.158.12` and IPv6 `2a03:2880:...:face:b00c...`, not a Hugging Face address |
+| official config/tokenizer/manifest/shard | connection timeout; browser `net::ERR_CONNECTION_TIMED_OUT` / artifact probe timeout |
+| `raw.githubusercontent.com` Wasm | connection reset by peer |
+| DoH (`cloudflare-dns.com`, `dns.google`) | reset/timeout; cannot repair DNS from the page |
+| browser local preview | no CSP on the Vite preview; failure happened before CORS/CSP could be evaluated |
+| Cloudflare Agent CSP | official origins plus `*.xethub.hf.co` allowlisted; no global `*` |
+| WebGPU | SwiftShader adapter/device created; `adapter.info.architecture = swiftshader`; **software**, not hardware proof |
+| minimal WebGPU compute | failed with `A valid external Instance reference no longer exists`; therefore even the software device is not acceptance evidence for model compute |
+| storage | no model files written; cache remained empty |
+| GPU OOM | not reached |
+
+`hf-mirror.com` is reachable from this network but is **not** used by the application: it is not the official locked source, and using it would require a separate license/integrity/authorization decision. No redirect target could be observed because the official request never connected; the CSP nevertheless includes the narrow `cdn-lfs.huggingface.co` coverage via `*.huggingface.co` and the Xet bridge via `*.xethub.hf.co`.
+
+### Real inference status
+
+- Device profile: **PASS** for adapter/device creation and explicit software detection.
+- Model recommendation: **PASS** for the q4f32 0.5B fallback.
+- Explicit download consent: **PASS** in UI.
+- Full model download/load: **NOT_TESTED** (network unreachable).
+- Streaming generation: **NOT_TESTED**.
+- Five calibrations: **NOT_TESTED**.
+- Agent text path, detector→local LLM path, interruption/unload lifecycle and cached reload with a real model: **NOT_TESTED**.
+- No model-quality claim is made.

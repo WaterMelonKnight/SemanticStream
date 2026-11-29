@@ -1,11 +1,13 @@
-import { CreateMLCEngine, type MLCEngine } from '@mlc-ai/web-llm';
+import { CreateMLCEngine, deleteModelAllInfoInCache, hasModelInCache, prebuiltAppConfig, type AppConfig, type MLCEngine } from '@mlc-ai/web-llm';
 import type { LocalEngineMessage } from './types';
 
-interface LoadMessage { type: 'load'; modelId: string }
+interface LoadMessage { type: 'load'; modelId: string; modelBaseUrl: string; modelLibUrl: string }
+interface CacheCheckMessage { type: 'cache-check'; modelId: string; modelBaseUrl: string; modelLibUrl: string }
+interface ClearCacheMessage { type: 'clear-cache'; modelId: string; modelBaseUrl: string; modelLibUrl: string }
 interface GenerateMessage { type: 'generate'; requestId: string; messages: LocalEngineMessage[]; maxTokens: number; temperature: number }
 interface CancelMessage { type: 'cancel'; requestId: string }
 interface UnloadMessage { type: 'unload' }
-type Incoming = LoadMessage | GenerateMessage | CancelMessage | UnloadMessage;
+type Incoming = LoadMessage | CacheCheckMessage | ClearCacheMessage | GenerateMessage | CancelMessage | UnloadMessage;
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 let engine: MLCEngine | null = null;
@@ -15,7 +17,15 @@ let interrupted = false;
 
 function post(message: unknown): void { scope.postMessage(message); }
 
-async function load(modelId: string): Promise<void> {
+function appConfigFor(modelId: string, modelBaseUrl: string, modelLibUrl: string): AppConfig {
+  const record = prebuiltAppConfig.model_list.find((item) => item.model_id === modelId);
+  const model = record ? { ...record, model: modelBaseUrl, model_lib: modelLibUrl }
+    : { model: modelBaseUrl, model_id: modelId, model_lib: modelLibUrl };
+  return { ...prebuiltAppConfig, model_list: [model] };
+}
+
+async function load(modelId: string, modelBaseUrl: string, modelLibUrl: string): Promise<void> {
+  const appConfig = appConfigFor(modelId, modelBaseUrl, modelLibUrl);
   if (engine && loadedModelId === modelId) {
     post({ type: 'loaded', modelId });
     return;
@@ -25,6 +35,7 @@ async function load(modelId: string): Promise<void> {
   try {
     post({ type: 'state', state: 'DOWNLOADING' });
     engine = await CreateMLCEngine(modelId, {
+      appConfig,
       initProgressCallback: (progress) => {
         post({ type: 'progress', progress: Math.max(0, Math.min(1, progress.progress)), text: progress.text,
           elapsedMs: Math.round(performance.now() - startedAt) });
@@ -112,7 +123,16 @@ async function generate(message: GenerateMessage): Promise<void> {
 
 scope.onmessage = (event: MessageEvent<Incoming>) => {
   const message = event.data;
-  if (message.type === 'load') void load(message.modelId);
+  if (message.type === 'load') void load(message.modelId, message.modelBaseUrl, message.modelLibUrl);
+  else if (message.type === 'cache-check') {
+    const appConfig = appConfigFor(message.modelId, message.modelBaseUrl, message.modelLibUrl);
+    void hasModelInCache(message.modelId, appConfig).then((cached) => post({ type: 'cache-status', modelId: message.modelId, cached }))
+      .catch(() => post({ type: 'cache-status', modelId: message.modelId, cached: false }));
+  } else if (message.type === 'clear-cache') {
+    const appConfig = appConfigFor(message.modelId, message.modelBaseUrl, message.modelLibUrl);
+    void deleteModelAllInfoInCache(message.modelId, appConfig).then(() => post({ type: 'cache-cleared', modelId: message.modelId }))
+      .catch((error) => post({ type: 'cache-error', message: String(error).slice(0, 240) }));
+  }
   else if (message.type === 'generate') void generate(message);
   else if (message.type === 'cancel') {
     if (activeRequestId !== message.requestId) return;

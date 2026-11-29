@@ -41,6 +41,7 @@ describe('gateway static security policy', () => {
     expect(agent).toContain("worker-src 'self' blob:");
     expect(agent).toContain('https://huggingface.co');
     expect(agent).toContain('https://raw.githubusercontent.com');
+    expect(agent).toContain('https://*.xethub.hf.co');
     expect(perception).not.toContain('https://huggingface.co');
   });
 });

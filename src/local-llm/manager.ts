@@ -1,4 +1,5 @@
 import { LOCAL_MODELS } from './registry';
+import { officialSource, probeModelArtifacts, type ArtifactProbeReport, type ArtifactSource, type FetchLike } from './artifacts';
 import { profileBrowser } from './profiler';
 import { selectModels } from './selector';
 import type {
@@ -28,14 +29,6 @@ interface PendingGeneration {
   timeout?: ReturnType<typeof setTimeout>;
 }
 
-interface LoadedMessage { type: 'loaded'; modelId: string; loadMs?: number }
-interface LoadErrorMessage { type: 'load-error'; message: string }
-interface ProgressMessage { type: 'progress'; progress: number; text: string; elapsedMs?: number }
-interface StatusMessage { type: 'state'; state: string }
-interface ChunkMessage { type: 'chunk'; requestId: string; text: string }
-interface UnloadedMessage { type: 'unloaded' }
-interface TerminalMessage { type: 'terminal'; requestId: string; status: 'completed' | 'failed' | 'cancelled'; inputTokens: number | null;
-  outputTokens: number | null; firstTextMs: number | null; totalMs: number; tokensPerSecond: number | null; error?: string }
 
 const CACHE_NAMES = ['webllm/model', 'webllm/config', 'webllm/wasm'];
 
@@ -58,6 +51,8 @@ export class LocalLlmManager {
   readonly models: readonly LocalModelEntry[];
   private readonly workerFactory: LocalWorkerFactory;
   private readonly profiler: (resources: DeviceResources, models: readonly LocalModelEntry[]) => Promise<DeviceProfile>;
+  private readonly fetchImpl: FetchLike;
+  private readonly artifactSource: ((entry: LocalModelEntry) => ArtifactSource) | undefined;
   private readonly listeners = new Set<(snapshot: LocalDeploymentSnapshot) => void>();
   private worker: LocalWorkerLike | null = null;
   private state: DeploymentState = 'IDLE';
@@ -74,19 +69,37 @@ export class LocalLlmManager {
   private loadStartedAt = 0;
   private lastProgressElapsedMs: number | null = null;
   private calibrationReject: ((error: Error) => void) | null = null;
+  private failureCode: string | null = null;
+  private probeReport: ArtifactProbeReport | null = null;
+  private cacheComplete = false;
+  private stalled = false;
+  private loadGeneration = 0;
+  private loadAbort: AbortController | null = null;
+  private stallTimer: ReturnType<typeof setInterval> | null = null;
+  private cacheCheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private source: ArtifactSource | null = null;
+  private cspViolation = false;
+  private readonly cspHandler = () => { this.cspViolation = true; };
+  private cacheClearResolver: (() => void) | null = null;
   private unloadResolver: (() => void) | null = null;
   private readonly measured = new Map<string, { speed?: number; quality?: number }>();
 
   constructor(models = LOCAL_MODELS, workerFactory: LocalWorkerFactory = defaultWorkerFactory,
-    profiler: (resources: DeviceResources, models: readonly LocalModelEntry[]) => Promise<DeviceProfile> = profileBrowser) {
+    profiler: (resources: DeviceResources, models: readonly LocalModelEntry[]) => Promise<DeviceProfile> = profileBrowser,
+    fetchImpl: FetchLike = (input, init) => fetch(input, init),
+    artifactSource?: (entry: LocalModelEntry) => ArtifactSource) {
     this.models = models;
     this.workerFactory = workerFactory;
     this.profiler = profiler;
+    this.fetchImpl = fetchImpl;
+    this.artifactSource = artifactSource;
   }
 
   get snapshot(): LocalDeploymentSnapshot {
     return { state: this.state, model: this.model, progress: this.progress,
-      calibration: this.calibration, metrics: { ...this.metrics }, error: this.error, cacheCleared: this.cacheCleared };
+      calibration: this.calibration, metrics: { ...this.metrics }, error: this.error,
+      failureCode: this.failureCode, probe: this.probeReport, cacheCleared: this.cacheCleared,
+      cacheComplete: this.cacheComplete, stalled: this.stalled };
   }
   get deviceProfile(): DeviceProfile | null { return this.deviceProfileCache; }
   get ready(): boolean { return this.state === 'READY' && this.worker !== null; }
@@ -130,26 +143,47 @@ export class LocalLlmManager {
     if (!this.selection) throw new Error('Profile a device before choosing a model.');
     const requested = this.selection.compatible.find((item) => item.entry.modelId === modelId);
     if (!requested) throw new Error('The selected model does not satisfy the hard device constraints.');
-    if (this.state === 'DOWNLOADING' || this.state === 'INITIALIZING' || this.state === 'CALIBRATING') {
+    if (this.state === 'PROBING' || this.state === 'DOWNLOADING' || this.state === 'INITIALIZING' || this.state === 'CALIBRATING') {
       throw new Error('A local model is already loading.');
     }
     if (this.worker) await this.unload(false);
     if (this.state === 'CANCELLED') throw new Error('Local model loading was cancelled.');
     this.model = requested.entry;
-    this.progress = { fraction: 0, text: 'Preparing browser-local runtime…', downloadedBytes: null };
+    this.source = this.artifactSource ? this.artifactSource(requested.entry) : officialSource(requested.entry);
+    this.progress = { fraction: 0, text: 'Checking device cache and official model artifacts…', downloadedBytes: null };
     this.error = null;
+    this.failureCode = null;
+    this.probeReport = null;
+    this.cspViolation = false;
+    this.installCspListener();
+    this.cacheComplete = false;
+    this.stalled = false;
     this.cacheCleared = false;
     this.metrics = { ...emptyMetrics(), cacheUsageBytes: this.deviceProfileCache?.storage?.usageBytes ?? null };
     this.lastProgressElapsedMs = null;
     this.loadStartedAt = performance.now();
+    this.loadGeneration += 1;
+    const generation = this.loadGeneration;
+    this.loadAbort = new AbortController();
     this.worker = this.workerFactory();
-    this.worker.onmessage = (event) => this.onWorkerMessage(event.data as LoadedMessage | LoadErrorMessage | ProgressMessage | StatusMessage | ChunkMessage | TerminalMessage | UnloadedMessage);
-    this.worker.onerror = () => this.failWorker('Worker crashed');
-    this.setState('DOWNLOADING');
-    this.worker.postMessage({ type: 'load', modelId });
+    this.worker.onmessage = (event) => this.onWorkerMessage(event.data as any, generation);
+    this.worker.onerror = () => this.failWith('GPU_INIT_FAILED', 'Worker crashed', generation);
+    this.setState('PROBING');
+    this.worker.postMessage({ type: 'cache-check', modelId, modelBaseUrl: this.source.modelBaseUrl, modelLibUrl: this.source.modelLibUrl });
+    if (this.cacheCheckTimer) clearTimeout(this.cacheCheckTimer);
+    this.cacheCheckTimer = setTimeout(() => {
+      if (this.state === 'PROBING' && generation === this.loadGeneration) {
+        this.failWith('NETWORK_UNREACHABLE', 'Model cache check timed out', generation);
+      }
+    }, 20_000);
     return new Promise<CalibrationReport | null>((resolve, reject) => {
       this.calibrationReject = reject;
       const wait = setInterval(() => {
+        if (generation !== this.loadGeneration) {
+          clearInterval(wait);
+          reject(new Error(this.error ?? 'Local model load was superseded.'));
+          return;
+        }
         if (this.state === 'READY' || this.state === 'FAILED' || this.state === 'CANCELLED') {
           clearInterval(wait);
           this.calibrationReject = null;
@@ -160,8 +194,85 @@ export class LocalLlmManager {
     });
   }
 
+  private async probeAndLoad(generation: number): Promise<void> {
+    if (generation !== this.loadGeneration || !this.model || !this.source) return;
+    try {
+      const report = await probeModelArtifacts(this.fetchImpl, this.model, this.source, this.loadAbort?.signal);
+      if (generation !== this.loadGeneration) return;
+      this.probeReport = report;
+      if (!report.ok) {
+        this.failWith(report.failureCode ?? 'UNKNOWN', report.failureMessage ?? 'Model artifacts are unreachable', generation);
+        return;
+      }
+      if (this.cacheCheckTimer) { clearTimeout(this.cacheCheckTimer); this.cacheCheckTimer = null; }
+      this.progress = { fraction: 0, text: 'Artifacts reachable; waiting for explicit model download…', downloadedBytes: null };
+      this.setState('DOWNLOADING');
+      this.startStallTimer(generation);
+      this.worker?.postMessage({ type: 'load', modelId: this.model.modelId,
+        modelBaseUrl: this.source.modelBaseUrl, modelLibUrl: this.source.modelLibUrl });
+    } catch (error) {
+      this.failWith('NETWORK_UNREACHABLE', String(error instanceof Error ? error.message : error), generation);
+    }
+  }
+
+  private startLoadAfterCache(generation: number): void {
+    if (generation !== this.loadGeneration || !this.model || !this.source) return;
+    if (this.cacheCheckTimer) { clearTimeout(this.cacheCheckTimer); this.cacheCheckTimer = null; }
+    this.progress = { fraction: 0, text: 'Model is fully cached; initializing…', downloadedBytes: null };
+    this.setState('DOWNLOADING');
+    this.startStallTimer(generation);
+    this.worker?.postMessage({ type: 'load', modelId: this.model.modelId,
+      modelBaseUrl: this.source.modelBaseUrl, modelLibUrl: this.source.modelLibUrl });
+  }
+
+  private startStallTimer(generation: number): void {
+    this.lastProgressElapsedMs = 0;
+    if (this.stallTimer) clearInterval(this.stallTimer);
+    this.stallTimer = setInterval(() => {
+      if (generation !== this.loadGeneration || (this.state !== 'DOWNLOADING' && this.state !== 'INITIALIZING')) return;
+      if (performance.now() - this.lastProgressElapsedMs! > 20_000 || this.lastProgressElapsedMs === null) {
+        this.stalled = true;
+        this.notify();
+      }
+    }, 5_000);
+  }
+
+  private clearLoadTimers(): void {
+    if (this.stallTimer) { clearInterval(this.stallTimer); this.stallTimer = null; }
+    if (this.cacheCheckTimer) { clearTimeout(this.cacheCheckTimer); this.cacheCheckTimer = null; }
+  }
+
+  private installCspListener(): void {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('securitypolicyviolation', this.cspHandler);
+    document.addEventListener('securitypolicyviolation', this.cspHandler);
+  }
+
+  private removeCspListener(): void {
+    if (typeof document === 'undefined') return;
+    document.removeEventListener('securitypolicyviolation', this.cspHandler);
+  }
+
+  private failWith(code: string, message: string, generation: number): void {
+    if (generation !== this.loadGeneration) return;
+    this.removeCspListener();
+    if (this.cspViolation && code === 'NETWORK_UNREACHABLE') code = 'CSP_BLOCKED';
+    this.failureCode = code;
+    this.error = code + ': ' + message.slice(0, 260);
+    this.metrics = { ...this.metrics, errors: this.metrics.errors + 1 };
+    this.clearLoadTimers();
+    this.loadAbort?.abort();
+    this.terminateWorker();
+    this.rejectCalibration(new Error(this.error));
+    this.setState('FAILED', this.error);
+  }
+
   cancel(): void {
     if (this.state === 'IDLE' || this.state === 'READY' || this.state === 'FAILED' || this.state === 'CANCELLED') return;
+    this.loadGeneration += 1;
+    this.loadAbort?.abort();
+    this.clearLoadTimers();
+    this.removeCspListener();
     this.terminateWorker();
     this.rejectCalibration(new Error('Local model loading was cancelled.'));
     this.progress = null;
@@ -169,6 +280,10 @@ export class LocalLlmManager {
   }
 
   async unload(notify = true): Promise<void> {
+    this.loadGeneration += 1;
+    this.loadAbort?.abort();
+    this.clearLoadTimers();
+    this.removeCspListener();
     if (!this.worker) {
       this.model = null;
       this.progress = null;
@@ -201,6 +316,17 @@ export class LocalLlmManager {
   }
 
   async clearCache(): Promise<boolean> {
+    const worker = this.worker;
+    const model = this.model;
+    const source = this.source;
+    if (worker && model && source) {
+      worker.postMessage({ type: 'clear-cache', modelId: model.modelId, modelBaseUrl: source.modelBaseUrl, modelLibUrl: source.modelLibUrl });
+      await new Promise<void>((resolve) => {
+        this.cacheClearResolver = resolve;
+        setTimeout(resolve, 5_000);
+      });
+      this.cacheClearResolver = null;
+    }
     await this.unload(false);
     let cleared = true;
     if (typeof caches === 'undefined') return false;
@@ -266,11 +392,27 @@ export class LocalLlmManager {
     this.setState('FAILED', this.error);
   }
 
-  private onWorkerMessage(message: LoadedMessage | LoadErrorMessage | ProgressMessage | StatusMessage | ChunkMessage | TerminalMessage | UnloadedMessage): void {
+  private onWorkerMessage(message: any, generation: number): void {
+    if (generation !== this.loadGeneration) return;
+    if (message.type === 'cache-status') {
+      if (this.state !== 'PROBING') return;
+      this.cacheComplete = Boolean(message.cached);
+      if (this.cacheComplete) this.startLoadAfterCache(generation);
+      else void this.probeAndLoad(generation);
+      return;
+    }
+    if (message.type === 'cache-cleared' || message.type === 'cache-error') {
+      if (message.type === 'cache-error') this.error = String(message.message ?? 'Cache clear failed').slice(0, 260);
+      const resolve = this.cacheClearResolver;
+      this.cacheClearResolver = null;
+      resolve?.();
+      return;
+    }
     if (message.type === 'progress') {
       const text = String(message.text ?? '').slice(0, 200);
       if (typeof message.elapsedMs === 'number' && Number.isFinite(message.elapsedMs)) this.lastProgressElapsedMs = message.elapsedMs;
       this.progress = { fraction: Math.max(0, Math.min(1, message.progress)), text, downloadedBytes: null };
+      this.stalled = false;
       this.notify();
       return;
     }
@@ -279,12 +421,14 @@ export class LocalLlmManager {
       return;
     }
     if (message.type === 'loaded') {
+      this.clearLoadTimers();
       this.metrics = { ...this.metrics, downloadMs: this.lastProgressElapsedMs,
         loadMs: message.loadMs ?? Math.round(performance.now() - this.loadStartedAt) };
       this.progress = { fraction: 1, text: 'Model initialized; running bounded calibration…', downloadedBytes: null };
       this.setState('CALIBRATING');
       void this.updateCacheUsage();
-      void this.runCalibration().then((report) => {
+      void this.runCalibration(generation).then((report) => {
+        if (generation !== this.loadGeneration || this.state !== 'CALIBRATING') return;
         this.calibration = report;
         this.metrics = { ...this.metrics, firstTextMs: report.medianFirstTextMs,
           generationTokensPerSecond: report.tokensPerSecond };
@@ -294,6 +438,7 @@ export class LocalLlmManager {
         });
         this.setState('READY');
       }).catch((error) => {
+        if (generation !== this.loadGeneration || this.state !== 'CALIBRATING') return;
         this.error = String(error instanceof Error ? error.message : error).slice(0, 300);
         this.metrics = { ...this.metrics, errors: this.metrics.errors + 1 };
         this.setState('READY');
@@ -301,11 +446,8 @@ export class LocalLlmManager {
       return;
     }
     if (message.type === 'load-error') {
-      this.error = message.message.slice(0, 300);
-      this.metrics = { ...this.metrics, errors: this.metrics.errors + 1 };
-      this.terminateWorker();
-      this.rejectCalibration(new Error(this.error));
-      this.setState('FAILED', this.error);
+      const code = classifyFailure(message.message);
+      this.failWith(code, message.message, generation);
       return;
     }
     if (message.type === 'chunk') {
@@ -339,7 +481,7 @@ export class LocalLlmManager {
     }
   }
 
-  private async runCalibration(): Promise<CalibrationReport> {
+  private async runCalibration(generation: number): Promise<CalibrationReport> {
     const checks: CalibrationCheck[] = [];
     const prompts = [
       { id: 'zh', language: 'zh' as const, prompt: '只回答两个字：天空通常是什么颜色？', pass: (text: string) => /蓝/.test(text) },
@@ -355,6 +497,7 @@ export class LocalLlmManager {
         pass: (text: string) => /"action"\s*:/.test(text) && /"target"\s*:/.test(text) },
     ];
     for (const prompt of prompts) {
+      if (generation !== this.loadGeneration || this.state !== 'CALIBRATING') throw new Error('Calibration was superseded by unload or cancel');
       const result = await this.generateInternal([{ role: 'user', content: prompt.prompt }], 48);
       const pass = result.status === 'completed' && prompt.pass(result.text);
       checks.push({ id: prompt.id, language: prompt.language, prompt: prompt.prompt,
@@ -429,14 +572,6 @@ export class LocalLlmManager {
     reject?.(error);
   }
 
-  private failWorker(message: string): void {
-    this.error = message;
-    this.metrics = { ...this.metrics, errors: this.metrics.errors + 1 };
-    this.terminateWorker();
-    this.rejectCalibration(new Error(message));
-    this.setState('FAILED', message);
-  }
-
   private terminateWorker(): void {
     const worker = this.worker;
     this.worker = null;
@@ -444,4 +579,15 @@ export class LocalLlmManager {
     try { worker?.terminate(); } catch { /* best-effort */ }
     this.cancelPending('Worker terminated.', 'cancelled');
   }
+}
+
+function classifyFailure(message: string): string {
+  const text = message.toLowerCase();
+  if (/out of memory|oom|exceeds.*memory/.test(text)) return 'GPU_OOM';
+  if (/quota|storage|disk full|no space/.test(text)) return 'STORAGE_ERROR';
+  if (/device lost|device.*lost/.test(text)) return 'GPU_INIT_FAILED';
+  if (/content security policy|csp/.test(text)) return 'CSP_BLOCKED';
+  if (/fetch|network|timed out|connection|failed to fetch|cors/.test(text)) return 'NETWORK_UNREACHABLE';
+  if (/webgpu|adapter|shader|wgpu|wasm/.test(text)) return 'GPU_INIT_FAILED';
+  return 'MODEL_INIT_FAILED';
 }

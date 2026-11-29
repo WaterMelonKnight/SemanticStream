@@ -51,6 +51,7 @@ describe('Cloudflare Pages headers', () => {
       expect(rule).toHaveLength(1);
       expect(rule![0]).toContain('https://huggingface.co');
       expect(rule![0]).toContain('https://raw.githubusercontent.com');
+      expect(rule![0]).toContain('https://*.xethub.hf.co');
     }
     expect(findRule('/perception')![0]).not.toContain('https://huggingface.co');
   });

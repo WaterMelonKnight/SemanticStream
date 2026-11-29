@@ -1,3 +1,5 @@
+import type { ArtifactProbeReport } from './artifacts';
+
 export type LocalModelTier = '0.5b' | '1.5b';
 export type LocalPreference = 'light' | 'balanced';
 export type LocalTaskKind = 'summary' | 'structured-events' | 'decision' | 'general';
@@ -8,6 +10,13 @@ export interface GpuLimits {
   readonly maxStorageBufferBindingSize: number;
 }
 
+export interface GpuAdapterInfo {
+  readonly vendor: string;
+  readonly architecture: string;
+  readonly device: string;
+  readonly description: string;
+}
+
 export interface GpuProfile {
   readonly available: boolean;
   readonly adapterAvailable: boolean;
@@ -15,6 +24,8 @@ export interface GpuProfile {
   readonly shaderF16: boolean;
   readonly features: readonly string[];
   readonly limits: GpuLimits;
+  readonly adapterInfo: GpuAdapterInfo | null;
+  readonly software: boolean | null;
   readonly reason?: string;
 }
 
@@ -78,7 +89,7 @@ export interface SelectionResult {
 }
 
 export type DeploymentState =
-  | 'IDLE' | 'PROFILING' | 'RECOMMENDED' | 'DOWNLOADING' | 'INITIALIZING'
+  | 'IDLE' | 'PROFILING' | 'RECOMMENDED' | 'PROBING' | 'DOWNLOADING' | 'INITIALIZING'
   | 'CALIBRATING' | 'READY' | 'CANCELLED' | 'FAILED' | 'UNLOADING';
 
 export interface DeploymentProgress {
@@ -129,7 +140,11 @@ export interface LocalDeploymentSnapshot {
   readonly calibration: CalibrationReport | null;
   readonly metrics: LocalModelMetrics;
   readonly error: string | null;
+  readonly failureCode: string | null;
+  readonly probe: ArtifactProbeReport | null;
   readonly cacheCleared: boolean;
+  readonly cacheComplete: boolean;
+  readonly stalled: boolean;
 }
 
 export interface LocalEngineMessage {

@@ -4,6 +4,7 @@ import type { DeviceProfile, DeviceResources, GpuLimits, GpuProfile, LocalModelE
 export interface GpuAdapterLike {
   readonly features: ReadonlySet<string>;
   readonly limits: Partial<GpuLimits>;
+  readonly info?: { vendor?: string; architecture?: string; device?: string; description?: string };
   requestDevice(): Promise<GpuDeviceLike>;
 }
 export interface GpuDeviceLike {
@@ -55,17 +56,20 @@ export async function profileDevice(env: ProfileEnvironment): Promise<DeviceProf
 
 async function profileGpu(gpu: GpuLike | null): Promise<GpuProfile> {
   if (!gpu) return { available: false, adapterAvailable: false, deviceAvailable: false, shaderF16: false,
-    features: [], limits: emptyLimits(), reason: 'navigator.gpu is unavailable' };
+    features: [], limits: emptyLimits(), adapterInfo: null, software: null, reason: 'navigator.gpu is unavailable' };
   let adapter: GpuAdapterLike | null;
-  try { adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' }); }
+  try {
+    adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+    if (!adapter) adapter = await gpu.requestAdapter();
+  }
   catch { return { available: false, adapterAvailable: false, deviceAvailable: false, shaderF16: false,
-    features: [], limits: emptyLimits(), reason: 'GPU adapter request failed' }; }
+    features: [], limits: emptyLimits(), adapterInfo: null, software: null, reason: 'GPU adapter request failed' }; }
   if (!adapter) return { available: false, adapterAvailable: false, deviceAvailable: false, shaderF16: false,
-    features: [], limits: emptyLimits(), reason: 'No compatible GPU adapter' };
+    features: [], limits: emptyLimits(), adapterInfo: null, software: null, reason: 'No compatible GPU adapter' };
   let device: GpuDeviceLike;
   try { device = await adapter.requestDevice(); }
   catch { return { available: false, adapterAvailable: true, deviceAvailable: false, shaderF16: false,
-    features: [...adapter.features], limits: normalizeLimits(adapter.limits), reason: 'GPU device request failed' }; }
+    features: [...adapter.features], limits: normalizeLimits(adapter.limits), adapterInfo: adapterInfo(adapter), software: isSoftware(adapter), reason: 'GPU device request failed' }; }
   const features = new Set<string>([...adapter.features, ...device.features]);
   const limits = normalizeLimits({
     maxBufferSize: Math.max(adapter.limits.maxBufferSize ?? 0, device.limits.maxBufferSize ?? 0),
@@ -75,7 +79,22 @@ async function profileGpu(gpu: GpuLike | null): Promise<GpuProfile> {
   const shaderF16 = features.has('shader-f16');
   try { device.destroy?.(); } catch { /* best-effort */ }
   return { available: true, adapterAvailable: true, deviceAvailable: true, shaderF16,
-    features: [...features].sort(), limits, reason: shaderF16 ? undefined : 'shader-f16 feature is unavailable' };
+    features: [...features].sort(), limits, adapterInfo: adapterInfo(adapter), software: isSoftware(adapter),
+    reason: shaderF16 ? undefined : 'shader-f16 feature is unavailable' };
+}
+
+function adapterInfo(adapter: GpuAdapterLike): { vendor: string; architecture: string; device: string; description: string } | null {
+  const info = adapter.info;
+  if (!info) return null;
+  return { vendor: String(info.vendor ?? '').slice(0, 80), architecture: String(info.architecture ?? '').slice(0, 80),
+    device: String(info.device ?? '').slice(0, 80), description: String(info.description ?? '').slice(0, 160) };
+}
+
+function isSoftware(adapter: GpuAdapterLike): boolean | null {
+  const info = adapter.info;
+  if (!info) return null;
+  const text = [info.vendor, info.architecture, info.device, info.description].join(' ').toLowerCase();
+  return /swiftshader|llvmpipe|software|microsoft basic render/.test(text) ? true : null;
 }
 
 function normalizeLimits(limits: Partial<GpuLimits>): GpuLimits {

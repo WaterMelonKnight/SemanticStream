@@ -469,6 +469,8 @@ function renderLocal(snapshot: LocalDeploymentSnapshot): void {
     const gpu = profile.webgpu;
     summary.push('WebGPU · adapter ' + (gpu.adapterAvailable ? 'yes' : 'no') + ' · device '
       + (gpu.deviceAvailable ? 'yes' : 'no') + ' · shader-f16 ' + (gpu.shaderF16 ? 'yes' : 'no')
+      + (gpu.software === true ? ' · SOFTWARE adapter (not hardware proof)' : '')
+      + (gpu.adapterInfo?.architecture ? ' · ' + gpu.adapterInfo.architecture : '')
       + (gpu.reason ? ' · ' + gpu.reason : ''));
     summary.push('limits · maxBufferSize ' + formatLocalBytes(gpu.limits.maxBufferSize)
       + ' · maxStorageBufferBindingSize ' + formatLocalBytes(gpu.limits.maxStorageBufferBindingSize));
@@ -508,14 +510,25 @@ function renderLocal(snapshot: LocalDeploymentSnapshot): void {
     : 'No compatible model. ' + selection.blocked.map((item) => item.reasons.join('; ')).join(' | ');
   const busy = snapshot.state === 'DOWNLOADING' || snapshot.state === 'INITIALIZING' || snapshot.state === 'CALIBRATING';
   el<HTMLButtonElement>('local-download').disabled = busy || snapshot.state === 'READY' || !entry;
+  el<HTMLButtonElement>('local-download').textContent = snapshot.state === 'FAILED'
+    ? 'Retry download & load selected model' : 'Download & load selected model';
   el<HTMLButtonElement>('local-cancel').disabled = !busy;
   el<HTMLButtonElement>('local-unload').disabled = snapshot.state !== 'READY';
   el<HTMLProgressElement>('local-progress').hidden = !snapshot.progress;
   el<HTMLProgressElement>('local-progress').value = snapshot.progress?.fraction ?? 0;
   el('local-progress-text').textContent = snapshot.progress
     ? Math.round(snapshot.progress.fraction * 100) + '% · ' + snapshot.progress.text
-      + (snapshot.metrics.downloadMs !== null ? ' · elapsed ' + snapshot.metrics.downloadMs + ' ms' : '') : '';
-  el('local-error').textContent = snapshot.error ?? '';
+      + (snapshot.metrics.downloadMs !== null ? ' · elapsed ' + snapshot.metrics.downloadMs + ' ms' : '')
+      + (snapshot.stalled ? ' · stalled: no progress for over 20 s' : '') : '';
+  el('local-error').textContent = snapshot.error
+    ? (snapshot.failureCode ? snapshot.failureCode + ' · ' : '') + snapshot.error
+    : (snapshot.cacheComplete ? 'WebLLM reports a complete model cache.' : '');
+  if (snapshot.probe && !snapshot.probe.ok) {
+    const failed = snapshot.probe.probes.find((probe) => !probe.ok);
+    if (failed) el('local-error').textContent += '\nArtifact ' + failed.id + ' · ' + failed.url
+      + (failed.finalUrl && failed.finalUrl !== failed.url ? ' → ' + failed.finalUrl : '')
+      + ' · ' + (failed.status ?? 'no HTTP status') + ' · ' + failed.message;
+  }
   el('local-calibration').replaceChildren(...(snapshot.calibration?.checks.length ? snapshot.calibration.checks.map((check) => {
     const item = document.createElement('li');
     item.textContent = (check.passed ? 'PASS' : 'FAIL') + ' · ' + check.id + ' · ' + check.language
@@ -578,7 +591,7 @@ el('local-download').onclick = async () => {
   if (!window.confirm('Download and initialize ' + entry.entry.modelId + '? Download '
     + formatLocalBytes(entry.entry.downloadBytes) + '. This uses storage, network and GPU resources; no cloud API fee.')) return;
   try { await localModels.load(modelId); }
-  catch (error) { el('local-error').textContent = error instanceof Error ? error.message : 'Local model failed'; }
+  catch { renderLocal(localModels.snapshot); }
 };
 el('local-cancel').onclick = () => localModels.cancel();
 el('local-unload').onclick = () => { localApplied = false; void localModels.unload(); };
