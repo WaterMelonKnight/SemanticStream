@@ -2,7 +2,7 @@ import type { ProviderTerminal } from './types';
 
 export interface GatewayCapabilities {
   readonly model: string;
-  readonly profile: 'deepseek' | 'openai';
+  readonly profile: 'deepseek' | 'openai' | 'glm';
   readonly slots: number;
   readonly inputReserve: number;
   readonly outputLimit: number;

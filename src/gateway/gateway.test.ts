@@ -24,7 +24,7 @@ function send(scheduler: InferenceScheduler, label: string, supersede = false) {
 }
 
 describe('Node gateway and browser adapter contract', () => {
-  it.each(['deepseek', 'openai'] as const)('maps the %s request and usage layout without including pixels', async (profile) => {
+  it.each(['deepseek', 'openai', 'glm'] as const)('maps the %s request and usage layout without including pixels', async (profile) => {
     const seen: { authorization?: string; input?: Record<string, unknown> } = {};
     const fixture = await localGateway((req, res, config) => {
       seen.authorization = req.headers.authorization;
@@ -46,9 +46,15 @@ describe('Node gateway and browser adapter contract', () => {
       await expect.poll(() => scheduler.snapshot().outputs[0]?.state).toBe('completed');
       expect(scheduler.snapshot().outputs[0]?.text).toBe('Ready 🍉');
       expect(seen.authorization).toBe('Bearer ' + fixture.config.apiKey);
-      expect(seen.input).toMatchObject({ model: 'fixture-text', stream: true, stream_options: { include_usage: true } });
+      if (profile === 'glm') {
+        expect(seen.input).toMatchObject({ model: 'fixture-text', stream: true,
+          stream_options: { chunk_include_usage: true } });
+        expect(seen.input).not.toHaveProperty('stream_options.include_usage');
+      } else {
+        expect(seen.input).toMatchObject({ model: 'fixture-text', stream: true, stream_options: { include_usage: true } });
+      }
       expect(JSON.stringify(seen.input)).not.toContain('LOCAL-TEXT-SENTINEL');
-      if (profile === 'deepseek') expect(seen.input).toMatchObject({ max_tokens: 32, thinking: { type: 'disabled' } });
+      if (profile === 'deepseek' || profile === 'glm') expect(seen.input).toMatchObject({ max_tokens: 32, thinking: { type: 'disabled' } });
       else expect(seen.input).toMatchObject({ max_completion_tokens: 32 });
       const metric = scheduler.requestMeasurements()[0];
       expect(metric).toMatchObject({ providerRequestId: 'completion-fixture', inputTokens: 31, outputTokens: 4, usage: 'reported' });
@@ -230,6 +236,20 @@ describe('Node gateway and browser adapter contract', () => {
       });
       expect(await provider.budget()).toMatchObject({ held: 1, quarantined: 1, provisionalNanoUsd: 0 });
     } finally { await fixture.close(); }
+  });
+
+  it('accepts the GLM profile and defaults to the official BigModel endpoint', () => {
+    const config = readConfig({
+      SS_ENABLE_REAL: 'YES', SS_PROVIDER_PROFILE: 'glm', SS_PROVIDER_MODEL: 'glm-4.7-flash',
+      SS_PROVIDER_KEY: 'test-provider-key-not-a-real-secret', SS_GATEWAY_TOKEN: 'g'.repeat(40),
+      SS_STATE_FILE: '/tmp/glm-config-test.local', SS_MAX_CONCURRENCY: '1',
+      SS_MAX_REQUEST_BYTES: '24000', SS_INPUT_TOKEN_RESERVE: '2048', SS_MAX_OUTPUT_TOKENS: '128', SS_MAX_REQUESTS: '8',
+      SS_BUDGET_NANO_USD: '100000000', SS_INPUT_NANO_USD_PER_TOKEN: '1',
+      SS_OUTPUT_NANO_USD_PER_TOKEN: '1',
+    });
+    expect(config.profile).toBe('glm');
+    expect(config.url.href).toBe('https://open.bigmodel.cn/api/paas/v4/chat/completions');
+    expect(config).toMatchObject({ slots: 1, inputReserve: 2048, outputLimit: 128, maxRequests: 8 });
   });
 
   it('requires explicit enable and all safety caps', () => {

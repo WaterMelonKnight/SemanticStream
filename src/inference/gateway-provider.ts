@@ -27,7 +27,7 @@ export class GatewayStreamingProvider implements InferenceProvider {
   static async connect(token: string, origin = ''): Promise<GatewayStreamingProvider> {
     const authorization = 'Bearer ' + token;
     const caps = await this.status(authorization, origin);
-    if ((caps.profile !== 'deepseek' && caps.profile !== 'openai') || typeof caps.model !== 'string'
+    if ((caps.profile !== 'deepseek' && caps.profile !== 'openai' && caps.profile !== 'glm') || typeof caps.model !== 'string'
       || (caps.slots !== 1 && caps.slots !== 2) || !validTokenCount(caps.inputReserve) || caps.inputReserve < 1
       || !validTokenCount(caps.outputLimit) || caps.outputLimit < 1 || !Number.isSafeInteger(caps.timeoutMs)
       || caps.timeoutMs < 1 || caps.timeoutMs > 120_000) throw new Error('Invalid gateway capabilities');
