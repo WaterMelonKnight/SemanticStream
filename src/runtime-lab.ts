@@ -1,4 +1,8 @@
 import './runtime-lab.css';
+import './i18n/i18n.css';
+import { initI18n, opaqueText } from './i18n';
+
+initI18n();
 import { SamplingSession } from './app/sampling-session';
 import { SAMPLE_HEIGHT, SAMPLE_WIDTH } from './core/sample';
 import type { StreamFrame } from './core/stream';
@@ -481,16 +485,24 @@ function render(): void {
     ...records.filter(({ kind }) => kind === 'end').slice(-7).reverse()
       .map(({ task, outcome, reason }) => taskLabel(task!) + ' · ' + outcome + ' · ' + reason),
   ]);
-  list('events', records.slice(-30).reverse().map(({ atMs, event, kind, reason, task }) =>
-    '+' + Math.round(atMs - birth) + ' ms · ' + kind + ' · '
-    + (event ? '[' + event.source + '] ' + event.label + ' · ' : task ? '#' + task.id + ' · ' : '') + reason));
+  element('events').replaceChildren(...records.slice(-30).reverse().map(({ atMs, event, kind, reason, task }) => {
+    const row = document.createElement('li');
+    row.append('+' + Math.round(atMs - birth) + ' ms · ' + kind + ' · ');
+    if (event) {
+      row.append('[' + event.source + '] ', event.source === 'user' ? opaqueText(event.label) : event.label, ' · ');
+    } else if (task) {
+      row.append('#' + task.id + ' · ');
+    }
+    row.append(reason);
+    return row;
+  }));
   const outputList = element('outputs');
   outputList.replaceChildren(...outputs.slice().reverse().map((output) => {
     const item = document.createElement('li');
     const label = document.createElement('strong');
     item.dataset.state = output.state;
     label.textContent = '#' + output.taskId + ' · ' + output.channel + ' · ' + output.state;
-    item.append(label, output.text);
+    item.append(label, opaqueText(output.text));
     return item;
   }));
   const visual = session?.evidence();

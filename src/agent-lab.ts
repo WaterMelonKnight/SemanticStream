@@ -1,4 +1,9 @@
 import './agent-lab.css';
+import './i18n/i18n.css';
+import { currentLocale, initI18n, onLocaleChange, opaqueText } from './i18n';
+import { actionLabel, categoryLabel, eventLabel, stateLabel } from './i18n/display';
+
+initI18n();
 import { AgentSession } from './agent/session';
 import type { AgentTask } from './agent/policy';
 import type { AgentProvider } from './agent/provider';
@@ -177,8 +182,8 @@ function render(): void {
     error: 'Detector unavailable · retry to load again',
   })[detector];
   el('detect').textContent = detector === 'ready' || detector === 'loading' ? 'Disable detector' : 'Enable object detector';
-  list('tracks', objects.tracks.slice(-15).reverse().map((track) => track.trackId + ' · ' + track.categoryName + ' · '
-    + track.trackingState + (track.associationUncertain ? ' · uncertain link' : '')));
+  list('tracks', objects.tracks.slice(-15).reverse().map((track) => track.trackId + ' · ' + categoryLabel(track.categoryName) + ' · '
+    + stateLabel(track.trackingState) + (track.associationUncertain ? ' · uncertain link' : '')));
   overlay.clearRect(0, 0, feed.width, feed.height);
   if (task.type === 'region') {
     const b = task.region;
@@ -195,17 +200,22 @@ function render(): void {
     overlay.strokeStyle = overlay.fillStyle = track.associationUncertain ? '#ffcb6b' : '#7af7d4';
     overlay.lineWidth = 2;
     overlay.strokeRect(x, y, b.width * feed.width, b.height * feed.height);
-    overlay.fillText(track.categoryName + ' · ' + track.trackId.split(':').at(-1), x, Math.max(15, y - 5));
+    overlay.fillText(categoryLabel(track.categoryName) + ' · ' + track.trackId.split(':').at(-1), x, Math.max(15, y - 5));
   }
   const recent = decisions.slice(-18).reverse();
-  const eventKey = recent.map((item) => item.id).join(' ');
+  const eventKey = currentLocale() + ' ' + recent.map((item) => item.id).join(' ');
   if (lastEventKey !== eventKey) {
     lastEventKey = eventKey;
     el('events').replaceChildren(...recent.map((row) => {
       const item = document.createElement('li');
-      item.textContent = row.label + ' · ' + row.action + ' · ' + row.reason
-        + (row.taskId ? ' · task #' + row.taskId : '') + ' · consumed ' + row.consumedAtMs.toFixed(0) + ' ms';
       const event = row.event;
+      if (event) {
+        item.append(opaqueText(eventLabel(event.eventType) + ' · ' + categoryLabel(event.categoryName)));
+      } else {
+        item.append(row.inputKind === 'question' ? opaqueText(row.label) : row.label);
+      }
+      item.append(' · ', opaqueText(actionLabel(row.action)), ' · ' + row.reason
+        + (row.taskId ? ' · Task #' + row.taskId : '') + ' · Consumed ' + row.consumedAtMs.toFixed(0) + ' ms');
       if (event) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -223,7 +233,7 @@ function render(): void {
     el('answers').replaceChildren(...answers.map((answer) => {
       const item = document.createElement('li');
       item.dataset.state = answer.state;
-      item.textContent = '#' + answer.taskId + ' · ' + answer.state + ' · ' + answer.text;
+      item.append('#' + answer.taskId + ' · ' + answer.state + ' · ', opaqueText(answer.text));
       return item;
     }));
   }
@@ -233,7 +243,12 @@ function render(): void {
       + (task.quarantined ? 'quarantined' : task.outcome ? 'draining' : 'running')),
     ...runtime.queued.map((task) => '#' + task.id + ' · context v' + task.context + ' · queued'),
   ]);
-  el('provider-state').textContent = provider.modelId + ' · ' + source;
+  const providerState = el('provider-state');
+  const providerKey = provider.modelId + ' · ' + source;
+  if (providerState.dataset.text !== providerKey) {
+    providerState.dataset.text = providerKey;
+    providerState.replaceChildren(opaqueText(provider.modelId), ' · ' + source);
+  }
   list('capabilities', [
     provider.executionLocation + ' · ' + provider.readiness + ' · ' + provider.maxConcurrency + ' logical slots',
     'Text streaming · cancellation requests supported · ' + provider.usageReporting + ' usage',
@@ -419,6 +434,10 @@ el('telemetry').onclick = () => {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 };
+
+onLocaleChange(() => {
+  if (!document.hidden) render();
+});
 
 function stopTimers(): void { window.clearInterval(refresh); window.clearInterval(budgetTimer); }
 function startTimers(): void {

@@ -306,3 +306,10 @@ The gateway's static allowlist explicitly serves `perception.html` and only the 
 ## Phase 4I · Integrated Agent
 
 `AgentSession` owns one source and one Phase 3R sampling/retrieval scope. Detector work follows adaptive acceptance. The tracker publishes causal events and exact evidence references to the task policy. The inference scheduler consumes bounded text snapshots and emits trace records directly to the telemetry sink. Gateway cost and concurrent holds remain server-authoritative. [Integrated runtime architecture](docs/integrated-agent-runtime.md)
+
+## Phase 4I-i18n · English / Simplified Chinese
+
+- `src/i18n/` owns the typed translation catalog, locale state, localStorage preference, DOM/ARIA translation, mutation updates and display-only category/event labels.
+- Four page entries call `initI18n()`; switching only updates presentation and metadata. It does not reload, restart media, clear sessions or interrupt inference.
+- User input, real model output, code blocks, internal IDs, URLs and telemetry field names remain untranslated. Browser-language detection is the default; only `semanticstream.locale` is persisted.
+- Display maps localize object categories/events/states while keeping raw IDs stable.

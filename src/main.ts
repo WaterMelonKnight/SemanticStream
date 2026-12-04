@@ -1,4 +1,8 @@
 import './style.css';
+import './i18n/i18n.css';
+import { formatNumber, initI18n } from './i18n';
+
+initI18n();
 import { SamplingSession, TIMELINE_CAPACITY } from './app/sampling-session';
 import type { SamplingMode, SessionSnapshot, TimelineEntry } from './app/sampling-session';
 import type { RetrievalResponse, RetrievalStats } from './core/active-retrieval';
@@ -83,16 +87,16 @@ function metricsView(mode: SamplingMode): MetricsView {
 
 function presentMetrics(view: MetricsView, snapshot: MetricsSnapshot, inputRate: number, sentRate: number): void {
   const hasInput = snapshot.inputs > 0;
-  view.inputs.textContent = snapshot.inputs.toLocaleString('en');
-  view.sent.textContent = snapshot.sent.toLocaleString('en');
+  view.inputs.textContent = formatNumber(snapshot.inputs);
+  view.sent.textContent = formatNumber(snapshot.sent);
   view.inputRate.textContent = hasInput ? formatRate(inputRate) + ' fps' : '—';
   view.sentRate.textContent = hasInput ? formatRate(sentRate) + ' fps' : '—';
   view.filtered.textContent = hasInput ? snapshot.filteredPercent.toFixed(1) + '%' : '—';
   view.latency.textContent = hasInput ? snapshot.meanProcessingMs.toFixed(2) + ' ms' : '—';
-  view.policy.textContent = snapshot.reasons.policy.toLocaleString('en');
-  view.interval.textContent = snapshot.reasons.interval.toLocaleString('en');
-  view.budget.textContent = snapshot.reasons.budget.toLocaleString('en');
-  view.backpressure.textContent = snapshot.reasons.backpressure.toLocaleString('en');
+  view.policy.textContent = formatNumber(snapshot.reasons.policy);
+  view.interval.textContent = formatNumber(snapshot.reasons.interval);
+  view.budget.textContent = formatNumber(snapshot.reasons.budget);
+  view.backpressure.textContent = formatNumber(snapshot.reasons.backpressure);
 }
 
 function positionText(frame: FrameMetadata): string {
@@ -241,15 +245,15 @@ function runDemo(): void {
       sentDelta.textContent = 'Waiting for input frames.';
       return;
     }
-    const inputs = adaptive.inputs.toLocaleString('en');
+    const inputs = formatNumber(adaptive.inputs);
     if (adaptive.sent === fixed.sent) {
-      sentDelta.textContent = `Both strategies delivered ${adaptive.sent.toLocaleString('en')} frames from the same ${inputs} input frames.`;
+      sentDelta.textContent = `Both strategies delivered ${formatNumber(adaptive.sent)} frames from the same ${inputs} input frames.`;
       return;
     }
     const adaptiveMore = adaptive.sent > fixed.sent;
     const more = adaptiveMore ? 'Adaptive' : 'Fixed';
     const less = adaptiveMore ? 'fixed' : 'adaptive';
-    const difference = Math.abs(adaptive.sent - fixed.sent).toLocaleString('en');
+    const difference = formatNumber(Math.abs(adaptive.sent - fixed.sent));
     sentDelta.textContent = `${more} delivered ${difference} more frames than ${less} from the same ${inputs} input frames.`;
   }
 
@@ -806,12 +810,12 @@ function runDemo(): void {
       const labels = ['Strategy', 'Sent', 'Recall', 'Missed', 'First capture', 'Mean processing', 'Budget violations'];
       const values = [
         strategy.label,
-        aggregate.sent.toLocaleString('en'),
+        formatNumber(aggregate.sent),
         `${(100 * aggregate.recall).toFixed(1)}% (${aggregate.capturedEvents}/${aggregate.observableEvents})`,
-        aggregate.missedEvents.toLocaleString('en'),
+        formatNumber(aggregate.missedEvents),
         aggregate.meanFirstCaptureLatencyMs === null ? '—' : aggregate.meanFirstCaptureLatencyMs.toFixed(1) + ' ms',
         aggregate.meanProcessingMs.toFixed(3) + ' ms',
-        aggregate.budgetViolations.toLocaleString('en'),
+        formatNumber(aggregate.budgetViolations),
       ];
       values.forEach((value, index) => {
         const cell = index === 0 ? document.createElement('th') : document.createElement('td');

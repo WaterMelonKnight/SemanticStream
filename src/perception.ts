@@ -1,4 +1,9 @@
 import './perception.css';
+import './i18n/i18n.css';
+import { initI18n, onLocaleChange } from './i18n';
+import { categoryLabel, eventLabel, stateLabel } from './i18n/display';
+
+initI18n();
 import { meanRgbDifference } from './core/sampling';
 import type { PixelSample } from './core/sampling';
 import type { StreamFrame } from './core/stream';
@@ -414,8 +419,8 @@ function trackForObservation(observation: ObjectObservation): TrackedObject | un
 }
 
 function formatTrackEvent(event: ObjectEvent): string {
-  return `t+${(event.observedAtMs / 1_000).toFixed(2)}s · ${event.eventType} · ${event.trackId}`
-    + ` · ${event.categoryName} · confidence ${event.confidence.toFixed(3)}`
+  return `t+${(event.observedAtMs / 1_000).toFixed(2)}s · ${eventLabel(event.eventType)} · ${event.trackId}`
+    + ` · ${categoryLabel(event.categoryName)} · confidence ${event.confidence.toFixed(3)}`
     + ` · ${event.reason} · ${event.certainty}`
     + (event.associationUncertain ? ' · association-ambiguous (not model confidence)' : '');
 }
@@ -486,7 +491,7 @@ function renderObjectTracking(): void {
       const history = tracking.getObjectHistory(track.trackId).slice(-12).reverse();
       const evidence = tracking.getObjectEvidence(track.trackId, track.lastObservationAtMs);
       const rows = [
-        `selected · ${track.trackId} · ${track.categoryName} · ${track.trackingState} · model confidence ${track.confidence.toFixed(3)}`
+        `selected · ${track.trackId} · ${categoryLabel(track.categoryName)} · ${stateLabel(track.trackingState)} · model confidence ${track.confidence.toFixed(3)}`
           + (track.associationUncertain ? ' · association-ambiguous (not model confidence)' : ''),
         `first/last · ${formatDuration(track.firstSeenAtMs)} / ${formatDuration(track.lastSeenAtMs)} · observations ${track.observationCount}`,
         `evidence · ${evidence.status} · ${evidence.message}`,
@@ -776,7 +781,7 @@ function drawObservations(items: readonly ObjectObservation[]): void {
     overlayContext.lineWidth = 2;
     overlayContext.strokeRect(box.x, box.y, box.width, box.height);
     const trackLabel = track ? track.trackId : 'untracked';
-    const label = `${observation.categoryName} ${formatPercent(observation.score * 100)} · ${trackLabel}`;
+    const label = `${categoryLabel(observation.categoryName)} ${formatPercent(observation.score * 100)} · ${trackLabel}`;
     overlayContext.font = '600 12px ui-monospace, SFMono-Regular, Menlo, monospace';
     const width = overlayContext.measureText(label).width + 8;
     overlayContext.fillStyle = 'rgba(10, 14, 22, 0.86)';
@@ -804,8 +809,8 @@ function renderObservations(): void {
     const values = [
       `#${String(observation.frameSequence).padStart(4, '0')}`,
       track?.trackId ?? '—',
-      track?.trackingState ?? '—',
-      observation.categoryName,
+      track ? stateLabel(track.trackingState) : '—',
+      categoryLabel(observation.categoryName),
       observation.score.toFixed(3),
       `${Math.round(observation.box.x)},${Math.round(observation.box.y)} ${Math.round(observation.box.width)}×${Math.round(observation.box.height)}`,
       observation.evidence.sourceKind,
@@ -1218,6 +1223,12 @@ element('object-index-clear').addEventListener('click', () => {
 benchmarkRun.addEventListener('click', () => void runBenchmark());
 benchmarkCancel.addEventListener('click', () => { benchmarkAbort = true; });
 
+
+onLocaleChange(() => {
+  renderObservations();
+  renderObjectTracking();
+  drawObservations(latestDetectionBatch);
+});
 
 function startStatsTimer(): void {
   if (statsTimer !== undefined) window.clearInterval(statsTimer);
