@@ -1,7 +1,7 @@
 import './agent-lab.css';
 import './i18n/i18n.css';
-import { initI18n, translateText } from './i18n';
-import { actionLabel, categoryLabel, reasonLabel, stateLabel } from './i18n/display';
+import { currentLocale, initI18n, onLocaleChange, opaqueText } from './i18n';
+import { actionLabel, categoryLabel, eventLabel, stateLabel } from './i18n/display';
 
 initI18n();
 import { AgentSession } from './agent/session';
@@ -203,18 +203,23 @@ function render(): void {
     overlay.fillText(categoryLabel(track.categoryName) + ' · ' + track.trackId.split(':').at(-1), x, Math.max(15, y - 5));
   }
   const recent = decisions.slice(-18).reverse();
-  const eventKey = recent.map((item) => item.id).join(' ');
+  const eventKey = currentLocale() + ' ' + recent.map((item) => item.id).join(' ');
   if (lastEventKey !== eventKey) {
     lastEventKey = eventKey;
     el('events').replaceChildren(...recent.map((row) => {
       const item = document.createElement('li');
-      item.textContent = row.label + ' · ' + actionLabel(row.action) + ' · ' + reasonLabel(row.reason)
-        + (row.taskId ? ' · 任务 #' + row.taskId : '') + ' · 已消费 ' + row.consumedAtMs.toFixed(0) + ' ms';
       const event = row.event;
+      if (event) {
+        item.append(opaqueText(eventLabel(event.eventType) + ' · ' + categoryLabel(event.categoryName)));
+      } else {
+        item.append(row.inputKind === 'question' ? opaqueText(row.label) : row.label);
+      }
+      item.append(' · ', opaqueText(actionLabel(row.action)), ' · ' + row.reason
+        + (row.taskId ? ' · Task #' + row.taskId : '') + ' · Consumed ' + row.consumedAtMs.toFixed(0) + ' ms');
       if (event) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = translateText('Inspect event evidence');
+        button.textContent = 'Inspect event evidence';
         button.onclick = () => showEvidence(agent.retrieveEvent(event), event);
         item.append(document.createElement('br'), button);
       }
@@ -228,7 +233,7 @@ function render(): void {
     el('answers').replaceChildren(...answers.map((answer) => {
       const item = document.createElement('li');
       item.dataset.state = answer.state;
-      item.textContent = '#' + answer.taskId + ' · ' + answer.state + ' · ' + answer.text;
+      item.append('#' + answer.taskId + ' · ' + answer.state + ' · ', opaqueText(answer.text));
       return item;
     }));
   }
@@ -238,7 +243,12 @@ function render(): void {
       + (task.quarantined ? 'quarantined' : task.outcome ? 'draining' : 'running')),
     ...runtime.queued.map((task) => '#' + task.id + ' · context v' + task.context + ' · queued'),
   ]);
-  el('provider-state').textContent = provider.modelId + ' · ' + source;
+  const providerState = el('provider-state');
+  const providerKey = provider.modelId + ' · ' + source;
+  if (providerState.dataset.text !== providerKey) {
+    providerState.dataset.text = providerKey;
+    providerState.replaceChildren(opaqueText(provider.modelId), ' · ' + source);
+  }
   list('capabilities', [
     provider.executionLocation + ' · ' + provider.readiness + ' · ' + provider.maxConcurrency + ' logical slots',
     'Text streaming · cancellation requests supported · ' + provider.usageReporting + ' usage',
@@ -424,6 +434,10 @@ el('telemetry').onclick = () => {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 };
+
+onLocaleChange(() => {
+  if (!document.hidden) render();
+});
 
 function stopTimers(): void { window.clearInterval(refresh); window.clearInterval(budgetTimer); }
 function startTimers(): void {

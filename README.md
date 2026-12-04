@@ -8,7 +8,7 @@ The static demo runs locally in the browser and the benchmarks run in Node.js. S
 
 ## Language (English / 简体中文)
 
-All four pages have a top-of-page **中文 / English** switch. The default follows the browser language; an explicit choice is stored only as `semanticstream.locale` in localStorage. Switching does not reload, restart the camera, clear a session, or interrupt inference. UI/static text, dynamic status, errors, model/Provider settings, cost and performance labels, ARIA labels and Canvas labels are translated; user input and real model answers are not. Internal IDs and telemetry field names remain stable.
+All four pages have a top-of-page **中文 / English** switch. The default follows the browser language; an explicit choice is stored only as `semanticstream.locale` in localStorage. Switching does not reload, restart the camera, clear a session, or interrupt inference. The switch translates interface labels, supported status messages, detection overlays and canvas accessibility labels. User text, provider responses, internal identifiers, telemetry fields and the pixels of procedural input frames retain their original values.
 
 To add a translation, see [i18n contribution guide](docs/i18n.md).
 

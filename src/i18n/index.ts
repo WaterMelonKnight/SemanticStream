@@ -8,12 +8,15 @@ export const en: Readonly<Record<MessageKey, string>> = Object.freeze(
 
 const STORAGE_KEY = 'semanticstream.locale';
 const listeners = new Set<(locale: Locale) => void>();
-const sources = new WeakMap<Node, string>();
-const emittedText = new WeakMap<Node, string>();
-const emittedAttrs = new WeakMap<Element, Map<string, string>>();
+interface DisplayText { readonly source: string; readonly rendered: string }
+
+const textSources = new WeakMap<Text, DisplayText>();
+const attributeSources = new WeakMap<Element, Map<string, DisplayText>>();
+const dynamicLabels = new WeakMap<Element, () => string>();
+const numberFormatters = { en: new Intl.NumberFormat('en'), 'zh-CN': new Intl.NumberFormat('zh-CN') };
 let locale: Locale = 'en';
 let observer: MutationObserver | null = null;
-let applying = false;
+let titleSource: string | undefined;
 
 function interpolate(template: string, params?: Readonly<Record<string, string | number>>): string {
   if (!params) return template;
@@ -29,7 +32,7 @@ export function onLocaleChange(listener: (next: Locale) => void): () => void {
   return () => listeners.delete(listener);
 }
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(locale, options).format(value);
+  return (options ? new Intl.NumberFormat(locale, options) : numberFormatters[locale]).format(value);
 }
 
 /** The only persisted preference is the locale; no UI/session data is stored. */
@@ -53,109 +56,94 @@ export function setLocale(next: Locale, persist = true): void {
 }
 
 const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'TEXTAREA', 'PRE', 'CODE', 'KBD', 'SAMP']);
-const SKIP_SELECTORS = '#answers, .output, [data-i18n-ignore]';
+const SKIP_SELECTORS = '[contenteditable], [data-i18n-ignore]';
+const ATTRIBUTES = ['aria-label', 'placeholder', 'title'];
+
+function isProtected(element: Element): boolean {
+  return SKIP_TAGS.has(element.tagName) || element.matches(SKIP_SELECTORS);
+}
 
 function shouldSkip(node: Node): boolean {
-  for (let current: Node | null = node; current; current = current.parentNode) {
-    if (current.nodeType === Node.ELEMENT_NODE) {
-      const element = current as Element;
-      if (SKIP_TAGS.has(element.tagName)) return true;
-      if (element.matches(SKIP_SELECTORS)) return true;
-    }
+  for (let current = node.nodeType === Node.ELEMENT_NODE ? node as Element : node.parentElement;
+    current; current = current.parentElement) {
+    if (isProtected(current)) return true;
   }
   return false;
 }
 
-const reverseZh = new Map<string, MessageKey>();
-for (const key of Object.keys(zhCN) as MessageKey[]) {
-  const value = zhCN[key];
-  if (!reverseZh.has(value)) reverseZh.set(value, key);
-}
-const lookupEn = new Map<string, MessageKey>(Object.keys(zhCN).map((key) => [key, key as MessageKey]));
-
-function exactKey(text: string): MessageKey | undefined {
-  return lookupEn.get(text) ?? reverseZh.get(text);
-}
+const lookupEn = new Set(Object.keys(zhCN));
 
 function translateSource(source: string): string {
-  const exact = exactKey(source);
-  if (exact) return locale === 'zh-CN' ? zhCN[exact] : en[exact];
   if (locale === 'en') return source;
-  return translateDynamic(source);
+  return lookupEn.has(source) ? zhCN[source as MessageKey] : translateDynamic(source);
 }
 
 function translateNode(node: Text): void {
-  if (shouldSkip(node)) return;
-  const original = sources.get(node);
-  const current = node.data;
-  const trimmed = current.trim();
-  if (!trimmed) return;
-  let source = original;
-  if (!source) {
-    // Initial English text is the source. If a node is already Chinese, it is
-    // left alone until a proper English source exists.
-    source = exactKey(trimmed) ? trimmed : current;
-    sources.set(node, source);
-  }
-  const translated = translateSource(source.trim());
-  if (!translated) return;
-  const leading = current.match(/^\s*/)?.[0] ?? '';
-  const trailing = current.match(/\s*$/)?.[0] ?? '';
-  const next = leading + translated + trailing;
-  if (next !== current) {
-    node.data = next;
-    emittedText.set(node, next);
-  }
+  if (!node.data.trim()) return;
+  const previous = textSources.get(node);
+  const source = previous?.rendered === node.data ? previous.source : node.data;
+  const content = source.trim();
+  const rendered = source.replace(content, () => translateSource(content));
+  textSources.set(node, { source, rendered });
+  if (rendered !== node.data) node.data = rendered;
+}
+
+/** A canvas label can change while drawing is paused or between animation frames. */
+export function setCanvasLabel(canvas: HTMLCanvasElement, key: MessageKey, params: Readonly<Record<string, string | number>>): void {
+  const label = () => t(key, params);
+  dynamicLabels.set(canvas, label);
+  const rendered = label();
+  if (canvas.getAttribute('aria-label') !== rendered) canvas.setAttribute('aria-label', rendered);
 }
 
 function translateAttribute(element: Element, name: string): void {
-  if (shouldSkip(element)) return;
   const current = element.getAttribute(name);
-  if (!current) return;
-  const sourceKey = 'data-i18n-source-' + name;
-  const source = element.getAttribute(sourceKey) ?? current;
-  if (!element.hasAttribute(sourceKey)) element.setAttribute(sourceKey, source);
-  const translated = translateSource(source.trim());
-  if (translated && translated !== source.trim()) {
-    element.setAttribute(name, translated);
-    const map = emittedAttrs.get(element) ?? new Map<string, string>();
-    map.set(name, translated);
-    emittedAttrs.set(element, map);
+  const label = name === 'aria-label' ? dynamicLabels.get(element) : undefined;
+  if (label) {
+    const rendered = label();
+    if (current !== rendered) element.setAttribute(name, rendered);
+    return;
   }
+  const attributes = attributeSources.get(element);
+  if (current === null) {
+    attributes?.delete(name);
+    return;
+  }
+  const previous = attributes?.get(name);
+  const source = previous?.rendered === current ? previous.source : current;
+  const rendered = translateSource(source);
+  const entries = attributes ?? new Map<string, DisplayText>();
+  entries.set(name, { source, rendered });
+  if (!attributes) attributeSources.set(element, entries);
+  if (rendered !== current) element.setAttribute(name, rendered);
 }
 
-function walk(root: Node): void {
-  if (root.nodeType === Node.TEXT_NODE) { translateNode(root as Text); return; }
-  if (root.nodeType !== Node.ELEMENT_NODE && root.nodeType !== Node.DOCUMENT_NODE) return;
-  const element = root as Element;
-  if (element.nodeType === Node.ELEMENT_NODE && shouldSkip(element)) return;
-  if (element.nodeType === Node.ELEMENT_NODE) {
-    for (const name of ['aria-label', 'placeholder', 'title']) if (element.hasAttribute(name)) translateAttribute(element, name);
+function walk(node: Node): void {
+  if (node.nodeType === Node.TEXT_NODE) {
+    translateNode(node as Text);
+  } else if (node.nodeType === Node.ELEMENT_NODE) {
+    const element = node as Element;
+    if (isProtected(element)) return;
+    for (const name of ATTRIBUTES) {
+      if (element.hasAttribute(name)) translateAttribute(element, name);
+    }
+    for (const child of element.childNodes) walk(child);
   }
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-  for (const node of nodes) translateNode(node);
 }
 
 function applyDocument(): void {
   if (typeof document === 'undefined') return;
-  applying = true;
-  try {
-    document.documentElement.lang = locale;
-    const titleSource = sources.get(document.documentElement) ?? document.title;
-    if (!sources.has(document.documentElement)) sources.set(document.documentElement, document.title);
-    document.title = translateSource(titleSource);
-    walk(document.body);
-    for (const element of document.body.querySelectorAll('[aria-label], [placeholder], [title]')) {
-      for (const name of ['aria-label', 'placeholder', 'title']) if (element.hasAttribute(name)) translateAttribute(element, name);
-    }
-    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-locale]')) {
-      const active = button.dataset.locale === locale;
-      button.setAttribute('aria-pressed', String(active));
-      button.classList.toggle('active', active);
-    }
-  } finally { applying = false; }
+  document.documentElement.lang = locale;
+  titleSource ??= document.title;
+  const title = translateSource(titleSource);
+  if (document.title !== title) document.title = title;
+  walk(document.body);
+  for (const button of document.querySelectorAll<HTMLButtonElement>('[data-locale]')) {
+    const active = button.dataset.locale === locale;
+    button.setAttribute('aria-pressed', String(active));
+    button.classList.toggle('active', active);
+  }
+  observer?.takeRecords();
 }
 
 function installSwitch(): void {
@@ -170,6 +158,8 @@ function installSwitch(): void {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.locale = value;
+    button.lang = value;
+    button.dataset.i18nIgnore = '';
     button.textContent = label;
     button.setAttribute('aria-pressed', String(locale === value));
     button.addEventListener('click', () => setLocale(value));
@@ -181,30 +171,32 @@ function installSwitch(): void {
 function installObserver(): void {
   if (observer || typeof MutationObserver === 'undefined') return;
   observer = new MutationObserver((records) => {
-    if (applying) return;
-    applying = true;
-    try {
-      for (const record of records) {
-        if (record.type === 'characterData') {
-          if (emittedText.get(record.target) === record.target.textContent) continue;
-          sources.set(record.target, record.target.textContent ?? '');
-          translateNode(record.target as Text);
-        } else if (record.type === 'attributes' && record.attributeName && record.target.nodeType === Node.ELEMENT_NODE) {
-          const name = record.attributeName;
-          if (name === 'aria-label' || name === 'placeholder' || name === 'title') {
-            const emitted = emittedAttrs.get(record.target as Element)?.get(name);
-            if (emitted === (record.target as Element).getAttribute(name)) continue;
-            (record.target as Element).removeAttribute('data-i18n-source-' + name);
-            translateAttribute(record.target as Element, name);
-          }
-        } else {
-          for (const node of record.addedNodes) walk(node);
-        }
+    const added = new Set<Node>();
+    const changed = new Map<Element, Set<string>>();
+    for (const record of records) {
+      if (record.type === 'attributes' && record.attributeName) {
+        const element = record.target as Element;
+        const names = changed.get(element) ?? new Set<string>();
+        names.add(record.attributeName);
+        changed.set(element, names);
+      } else if (record.type === 'characterData') {
+        added.add(record.target);
+      } else {
+        for (const node of record.addedNodes) added.add(node);
       }
-    } finally { applying = false; }
+    }
+    for (const node of added) {
+      if (node.isConnected && !shouldSkip(node)) walk(node);
+    }
+    for (const [element, names] of changed) {
+      if (!element.isConnected || shouldSkip(element)) continue;
+      for (const name of names) translateAttribute(element, name);
+    }
+    // All writes in this callback are translation-only. Avoid observing them again.
+    observer?.takeRecords();
   });
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
-    attributeFilter: ['aria-label', 'placeholder', 'title'] });
+    attributeFilter: ATTRIBUTES });
 }
 
 let initialized = false;
@@ -215,6 +207,14 @@ export function initI18n(): void {
   installSwitch();
   applyDocument();
   installObserver();
+}
+
+/** Keep user, model, or identifier text out of DOM translation. */
+export function opaqueText(value: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.dataset.i18nIgnore = '';
+  span.textContent = value;
+  return span;
 }
 
 export function translateText(source: string): string {
@@ -304,6 +304,9 @@ const TERMS_ZH: readonly [string, string][] = [
   ['Awaiting visual decision', '等待视觉决策'],
   ['Awaiting dispatch', '等待派发'],
   ['Frame callback', '帧回调'],
+  ['Consumed', '已消费'],
+  ['ms', '毫秒'],
+  ['rev', '修订'],
   ['No cached frames', '无缓存帧'],
   ['No active visual source', '无活动视觉源'],
   ['Request a frame from the timeline first.', '请先从时间线请求一帧。'],
@@ -416,31 +419,51 @@ const WORDS_ZH: Readonly<Record<string, string>> = {
   detection: '检测', visual: '视觉', tasks: '任务', task: '任务', latency: '延迟', slots: '槽位', slot: '槽位', peak: '峰值', cache: '缓存', transfer: '传输', context: '上下文', scheduler: '调度器', failures: '失败', sent: '已发送', received: '收到', selected: '已选', retained: '保留', latest: '最新', scene: '场景', detector: '检测器',
 };
 
+const dynamicTerms = new Map<string, string>([...Object.entries(WORDS_ZH), ...TERMS_ZH]);
+const numericMetric = /^([+—-]?[\d.,]+(?:\/[\d.,]+)?|—) (.+)$/;
+const labelledMetric = /^([\p{L} -]+) ((?:#|\+)?[\d.,]+(?:\/[\d.,]+)?(?: ms| fps| s)?)$/u;
+const patterns: readonly [RegExp, string][] = [
+  [/^Frame (\d+)$/, '帧 $1'],
+  [/^Frame #(\d+) · (.+)$/, '帧 #$1 · $2'],
+  [/^(\d+) \/ (\d+) latest input frames kept$/, '$1 / $2 帧最新输入已保留'],
+  [/^Both strategies delivered ([\d,]+) frames from the same ([\d,]+) input frames\.$/, '两种策略从相同的 $2 个输入帧中发送了 $1 帧。'],
+  [/^Adaptive delivered ([\d,]+) more frames than fixed from the same ([\d,]+) input frames\.$/, '自适应从相同的 $2 个输入帧中比固定策略多发送 $1 帧。'],
+  [/^Fixed delivered ([\d,]+) more frames than adaptive from the same ([\d,]+) input frames\.$/, '固定策略从相同的 $2 个输入帧中比自适应多发送 $1 帧。'],
+  [/^Task #(\d+)$/, '任务 #$1'],
+  [/^Consumed ([\d.]+) ms$/, '$1 毫秒时已消费'],
+  [/^Connected · (https?:\/\/[^ ]+) · text requests may incur charges$/, '已连接 · $1 · 文本请求可能产生费用'],
+  [/^([\d.,—]+) captured · ([\d.,—]+) input FPS · (\d+) buffered · (\d+) visual transfers \/ 5 s$/, '$1 已捕获 · $2 输入 FPS · $3 已缓冲 · $4 次视觉传输 / 5 秒'],
+  [/^(\d+)\s*\/\s*(\d+) slots held · (\d+) queued$/, '$1/$2 槽位占用 · $3 排队'],
+  [/^t\+([\d.]+) s · (.+)$/, 't+$1 秒 · $2'],
+];
+// A file name is an opaque field. Handle it before processing metric segments.
+const videoPatterns: readonly [RegExp, string][] = [
+  [/^Loading (.+) locally…( · [\d.]+ s)?$/, '正在本地加载 $1…$2'],
+  [/^(.+) is ready\. Press Play\.( · [\d.]+ s)?$/, '$1 已就绪。请按播放。$2'],
+  [/^Playing (.+)\. Frames stay on this device\.( · [\d.]+ s)?$/, '正在播放 $1。帧保留在此设备上。$2'],
+];
+
+function translateMetric(part: string): string {
+  if (lookupEn.has(part)) return zhCN[part as MessageKey];
+  const term = dynamicTerms.get(part);
+  if (term) return term;
+  const metric = numericMetric.exec(part);
+  if (metric && dynamicTerms.has(metric[2])) return metric[1] + ' ' + dynamicTerms.get(metric[2]);
+  const labelled = labelledMetric.exec(part);
+  if (labelled && dynamicTerms.has(labelled[1])) return dynamicTerms.get(labelled[1]) + ' ' + labelled[2];
+  return part;
+}
+
+function translateSegments(source: string): string {
+  return source.split(/(\s*·\s*)/).map((part, index) => index % 2 ? part : translateMetric(part)).join('');
+}
+
 function translateDynamic(source: string): string {
-  const patterns: readonly [RegExp, string][] = [
-    [/^Frame (\d+)$/, '帧 $1'],
-    [/^Frame #(\d+) · (.+)$/, '帧 #$1 · $2'],
-    [/^No frame yet$/, '尚无帧'],
-    [/^(\d+) \/ (\d+) latest input frames kept$/, '$1 / $2 帧最新输入已保留'],
-    [/^Both strategies delivered (.+) frames from the same (.+) input frames\.$/, '两种策略从相同的 $2 个输入帧中发送了 $1 帧。'],
-    [/^(.+) delivered (.+) more frames than (.+) from the same (.+) input frames\.$/, '$1 比 $3 从相同的 $4 个输入帧中多发送 $2 帧。'],
-    [/^(.+) captured · (.+) input FPS · (.+) buffered · (.+) visual transfers \/ 5 s$/, '$1 已捕获 · $2 输入 FPS · $3 已缓冲 · $4 次视觉传输 / 5 秒'],
-    [/^(.+)\/(.+) slots held · (.+) queued$/, '$1/$2 槽位占用 · $3 排队'],
-    [/^(\d+) \/ (\d+) slots held · (\d+) queued$/, '$1 / $2 槽位占用 · $3 排队'],
-    [/^Frame #(.+) · (.+)$/, '帧 #$1 · $2'],
-    [/^t\+(.+) s · (.+)$/, 't+$1 秒 · $2'],
-    [/^selected · (.+)$/, '已选 · $1'],
-    [/^(.+) fps$/, '$1 FPS'],
-    [/^(.+) ms$/, '$1 毫秒'],
-  ];
-  let out = source;
-  for (const [regex, replacement] of patterns) {
-    if (regex.test(source)) { out = source.replace(regex, replacement); break; }
+  for (const [pattern, replacement] of videoPatterns) {
+    if (pattern.test(source)) return source.replace(pattern, replacement);
   }
-  for (const [from, to] of [...TERMS_ZH].sort((a, b) => b[0].length - a[0].length)) {
-    if (out.includes(from)) out = out.split(from).join(to);
+  for (const [pattern, replacement] of patterns) {
+    if (pattern.test(source)) return translateSegments(source.replace(pattern, replacement));
   }
-  const wordPattern = new RegExp('\\b(' + Object.keys(WORDS_ZH).sort((a, b) => b.length - a.length).join('|') + ')\\b', 'g');
-  out = out.replace(wordPattern, (word) => WORDS_ZH[word] ?? word);
-  return out;
+  return dynamicTerms.get(source) ?? translateSegments(source);
 }

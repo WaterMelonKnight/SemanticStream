@@ -32,6 +32,8 @@ describe('translation catalog', () => {
     setLocale('zh-CN', false);
     expect(t('REQUEST LOAD · REVISION {n}', { n: 3 })).toBe('请求负载 · 修订 3');
     expect(translateText('Frame 0012')).toBe('帧 0012');
+    expect(translateText('https://example.test/runtime?model=frames')).toBe('https://example.test/runtime?model=frames');
+    expect(translateText('Playing active · model ready.mp4. Frames stay on this device.')).toBe('正在播放 active · model ready.mp4。帧保留在此设备上。');
     expect(translateText('OBJECT_TEMPORARILY_LOST')).toBe('OBJECT_TEMPORARILY_LOST');
   });
 
@@ -72,6 +74,10 @@ describe('language preference', () => {
     expect(categoryLabel('person')).toBe('人');
     expect(eventLabel('OBJECT_TEMPORARILY_LOST')).toBe('对象暂时丢失');
     expect(stateLabel('TENTATIVE')).toBe('暂定');
+    expect(stateLabel('CONFIRMED')).toBe('已确认');
+    expect(stateLabel('TEMPORARILY_LOST')).toBe('暂时丢失');
+    expect(eventLabel('OBJECT_REAPPEARED')).toBe('对象重新出现');
+    expect(eventLabel('OBJECT_STATIONARY')).toBe('对象静止');
     expect(actionLabel('WAIT')).toBe('等待');
     setLocale('en', false);
     expect(categoryLabel('person')).toBe('person');

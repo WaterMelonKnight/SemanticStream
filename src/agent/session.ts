@@ -54,6 +54,7 @@ interface DecisionRow extends PolicyDecision {
   readonly id: string;
   readonly sessionId: string;
   readonly label: string;
+  readonly inputKind: AgentInput['kind'];
   readonly consumedAtMs: number;
   readonly producedAtMs: number;
   readonly taskId?: number;
@@ -465,7 +466,7 @@ export class AgentSession<T> {
     } else {
       this.telemetry.counter(this.clock.now(), 'decision', 'calls_suppressed', 1, source, identity);
     }
-    this.rows.push({ ...decision, id, label, sessionId: this.sessionId, consumedAtMs: now,
+    this.rows.push({ ...decision, id, label, inputKind: input.kind, sessionId: this.sessionId, consumedAtMs: now,
       producedAtMs, capturedAtMs: event?.evidence.capturedAtMs, taskId, event });
   }
 

@@ -9,12 +9,13 @@ const CATEGORY_ZH: Readonly<Record<string, string>> = {
 };
 const EVENT_ZH: Readonly<Record<string, string>> = {
   OBJECT_APPEARED: '对象出现', OBJECT_MOVED: '对象移动', OBJECT_DISAPPEARED: '对象消失',
+  OBJECT_REAPPEARED: '对象重新出现', OBJECT_STATIONARY: '对象静止',
   OBJECT_TEMPORARILY_LOST: '对象暂时丢失', OBJECT_EXPIRED: '对象过期',
   OBJECT_ENTERED_REGION: '对象进入区域', OBJECT_LEFT_REGION: '对象离开区域',
   OBJECT_ASSOCIATION_AMBIGUOUS: '对象关联不确定',
 };
 const STATE_ZH: Readonly<Record<string, string>> = {
-  TENTATIVE: '暂定', ACTIVE: '活动', LOST: '丢失', EXPIRED: '过期', TRACKED: '跟踪中',
+  TENTATIVE: '暂定', CONFIRMED: '已确认', TEMPORARILY_LOST: '暂时丢失', EXPIRED: '过期',
 };
 const ACTION_ZH: Readonly<Record<string, string>> = {
   IGNORE: '忽略', WAIT: '等待', RETRIEVE: '检索', RESPOND: '回答', ESCALATE: '升级',

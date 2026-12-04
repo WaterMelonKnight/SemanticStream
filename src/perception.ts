@@ -1,6 +1,6 @@
 import './perception.css';
 import './i18n/i18n.css';
-import { initI18n } from './i18n';
+import { initI18n, onLocaleChange } from './i18n';
 import { categoryLabel, eventLabel, stateLabel } from './i18n/display';
 
 initI18n();
@@ -1223,6 +1223,12 @@ element('object-index-clear').addEventListener('click', () => {
 benchmarkRun.addEventListener('click', () => void runBenchmark());
 benchmarkCancel.addEventListener('click', () => { benchmarkAbort = true; });
 
+
+onLocaleChange(() => {
+  renderObservations();
+  renderObjectTracking();
+  drawObservations(latestDetectionBatch);
+});
 
 function startStatsTimer(): void {
   if (statsTimer !== undefined) window.clearInterval(statsTimer);

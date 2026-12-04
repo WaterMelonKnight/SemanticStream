@@ -1,6 +1,5 @@
 import type { FrameListener, StreamSource } from '../core/stream';
 import { context2d } from './canvas';
-import { t, translateText } from '../i18n';
 import type { VisualFrame } from './source';
 
 /** A local synthetic monitor with intentionally separate, operator-authored event metadata. */
@@ -44,13 +43,13 @@ export class MonitorSource implements StreamSource<VisualFrame> {
   private draw(): void {
     const { context: ctx, canvas } = this;
     const colors = this.incident
-      ? { tint: '#ff7579', chart: '#742d3c', headline: translateText('CRITICAL · DB replica offline') }
-      : { tint: '#73e0c0', chart: '#123b3c', headline: translateText('Healthy · All replicas online') };
+      ? { tint: '#ff7579', chart: '#742d3c', headline: 'CRITICAL · DB replica offline' }
+      : { tint: '#73e0c0', chart: '#123b3c', headline: 'Healthy · All replicas online' };
     ctx.fillStyle = '#0a1321';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#a8b9ce';
     ctx.font = '16px monospace';
-    ctx.fillText(translateText('SIMULATED TELEMETRY / SERVICE HEALTH'), 32, 48);
+    ctx.fillText('SIMULATED TELEMETRY / SERVICE HEALTH', 32, 48);
     ctx.fillStyle = colors.tint;
     ctx.font = 'bold 31px system-ui';
     ctx.fillText(colors.headline, 32, 100);
@@ -64,6 +63,6 @@ export class MonitorSource implements StreamSource<VisualFrame> {
     }
     ctx.fillStyle = '#a8b9ce';
     ctx.font = '13px monospace';
-    ctx.fillText(t('REQUEST LOAD · REVISION {n}', { n: this.normalChanges }), 32, 384);
+    ctx.fillText('REQUEST LOAD · REVISION ' + this.normalChanges, 32, 384);
   }
 }
