@@ -1,4 +1,5 @@
 import { context2d, HEIGHT, WIDTH } from './canvas';
+import { translateText } from '../i18n';
 
 const TAU = Math.PI * 2;
 const STILL_END_MS = 4_000;
@@ -162,5 +163,5 @@ function drawEvent(context: CanvasRenderingContext2D): void {
   context.font = 'bold 16px monospace';
   context.textAlign = 'center';
   context.textBaseline = 'middle';
-  context.fillText('SIGNAL ACQUIRED', 360, 70);
+  context.fillText(translateText('SIGNAL ACQUIRED'), 360, 70);
 }

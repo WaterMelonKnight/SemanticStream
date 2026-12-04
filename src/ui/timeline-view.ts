@@ -2,6 +2,7 @@ import type { FrameDecision } from '../core/metrics';
 import { TIMELINE_CAPACITY } from '../app/sampling-session';
 import type { TimelineEntry } from '../app/sampling-session';
 import { context2d } from '../visual/canvas';
+import { t } from '../i18n';
 
 const WIDTH = 1_200;
 const HEIGHT = 180;
@@ -49,8 +50,8 @@ export function drawDecisionTimeline(canvas: HTMLCanvasElement, entries: readonl
   const fixedSent = entries.filter((entry) => entry.fixed === 'sent').length;
   canvas.setAttribute(
     'aria-label',
-    `Bounded decision timeline showing the latest ${entries.length} of ${TIMELINE_CAPACITY} input frames. `
-      + `Adaptive sent ${adaptiveSent} and fixed sent ${fixedSent} in this window.`,
+    t('Bounded decision timeline showing the latest {count} of {capacity} input frames. Adaptive sent {adaptive} and fixed sent {fixed} in this window.',
+      { count: entries.length, capacity: TIMELINE_CAPACITY, adaptive: adaptiveSent, fixed: fixedSent }),
   );
 }
 

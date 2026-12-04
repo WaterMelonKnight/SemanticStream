@@ -1,4 +1,9 @@
 import './agent-lab.css';
+import './i18n/i18n.css';
+import { initI18n, translateText } from './i18n';
+import { actionLabel, categoryLabel, reasonLabel, stateLabel } from './i18n/display';
+
+initI18n();
 import { AgentSession } from './agent/session';
 import type { AgentTask } from './agent/policy';
 import type { AgentProvider } from './agent/provider';
@@ -177,8 +182,8 @@ function render(): void {
     error: 'Detector unavailable · retry to load again',
   })[detector];
   el('detect').textContent = detector === 'ready' || detector === 'loading' ? 'Disable detector' : 'Enable object detector';
-  list('tracks', objects.tracks.slice(-15).reverse().map((track) => track.trackId + ' · ' + track.categoryName + ' · '
-    + track.trackingState + (track.associationUncertain ? ' · uncertain link' : '')));
+  list('tracks', objects.tracks.slice(-15).reverse().map((track) => track.trackId + ' · ' + categoryLabel(track.categoryName) + ' · '
+    + stateLabel(track.trackingState) + (track.associationUncertain ? ' · uncertain link' : '')));
   overlay.clearRect(0, 0, feed.width, feed.height);
   if (task.type === 'region') {
     const b = task.region;
@@ -195,7 +200,7 @@ function render(): void {
     overlay.strokeStyle = overlay.fillStyle = track.associationUncertain ? '#ffcb6b' : '#7af7d4';
     overlay.lineWidth = 2;
     overlay.strokeRect(x, y, b.width * feed.width, b.height * feed.height);
-    overlay.fillText(track.categoryName + ' · ' + track.trackId.split(':').at(-1), x, Math.max(15, y - 5));
+    overlay.fillText(categoryLabel(track.categoryName) + ' · ' + track.trackId.split(':').at(-1), x, Math.max(15, y - 5));
   }
   const recent = decisions.slice(-18).reverse();
   const eventKey = recent.map((item) => item.id).join(' ');
@@ -203,13 +208,13 @@ function render(): void {
     lastEventKey = eventKey;
     el('events').replaceChildren(...recent.map((row) => {
       const item = document.createElement('li');
-      item.textContent = row.label + ' · ' + row.action + ' · ' + row.reason
-        + (row.taskId ? ' · task #' + row.taskId : '') + ' · consumed ' + row.consumedAtMs.toFixed(0) + ' ms';
+      item.textContent = row.label + ' · ' + actionLabel(row.action) + ' · ' + reasonLabel(row.reason)
+        + (row.taskId ? ' · 任务 #' + row.taskId : '') + ' · 已消费 ' + row.consumedAtMs.toFixed(0) + ' ms';
       const event = row.event;
       if (event) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.textContent = 'Inspect event evidence';
+        button.textContent = translateText('Inspect event evidence');
         button.onclick = () => showEvidence(agent.retrieveEvent(event), event);
         item.append(document.createElement('br'), button);
       }

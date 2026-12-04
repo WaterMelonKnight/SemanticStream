@@ -1,4 +1,8 @@
 import './runtime-lab.css';
+import './i18n/i18n.css';
+import { initI18n } from './i18n';
+
+initI18n();
 import { SamplingSession } from './app/sampling-session';
 import { SAMPLE_HEIGHT, SAMPLE_WIDTH } from './core/sample';
 import type { StreamFrame } from './core/stream';

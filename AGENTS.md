@@ -21,6 +21,10 @@ SemanticStream is adaptive context streaming infrastructure for real-time AI age
 - `src/agent/session.ts` owns the integrated Agent scope, including the borrowed frame boundary, task revisions, shared visual retrieval and semantic-to-inference mapping. `agent.html` renders that scope.
 - Keep core, policy, timeline, rate, and benchmark tests runnable in Node.js. Keep Canvas, video, DOM, and animation scheduling in the browser layer.
 
+## Internationalization
+
+UI text belongs in `src/i18n/catalog.ts`; display-only category/event/state translations belong in `src/i18n/display.ts`. Every page must call `initI18n()`. Add exact English source keys with Chinese values, use typed `t()` and safe dynamic patterns, and keep user input, real model output, prompts, internal IDs, URLs and telemetry field names untranslated. The only persisted i18n value is `semanticstream.locale`. A locale switch must not reload the page, restart media, clear a session, or interrupt inference. Test catalog completeness, switching, persistence and 390px layout.
+
 ## Working agreements
 
 - Use monotonic milliseconds within a session. Evaluate each frame using the current frame and previously accepted state. Never feed video media time to sampler ordering; reset the session on seek/load/restart.

@@ -6,6 +6,12 @@ SemanticStream is adaptive context streaming infrastructure for real-time AI age
 
 The static demo runs locally in the browser and the benchmarks run in Node.js. Selected videos are read through local Object URLs. Phase 4A+1 adds an opt-in, text-only streaming gateway. Media stays local in both modes.
 
+## Language (English / 简体中文)
+
+All four pages have a top-of-page **中文 / English** switch. The default follows the browser language; an explicit choice is stored only as `semanticstream.locale` in localStorage. Switching does not reload, restart the camera, clear a session, or interrupt inference. UI/static text, dynamic status, errors, model/Provider settings, cost and performance labels, ARIA labels and Canvas labels are translated; user input and real model answers are not. Internal IDs and telemetry field names remain stable.
+
+To add a translation, see [i18n contribution guide](docs/i18n.md).
+
 ## Run locally
 
 Use Node.js 24 and npm.
